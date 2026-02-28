@@ -35,7 +35,13 @@ class LockManager:
         return max(0.0, _utc_ts() - heartbeat_ts)
 
     def acquire(
-        self, project_id: str, lock_owner_id: str, running_gate_id: str | None = None
+        self,
+        project_id: str,
+        lock_owner_id: str,
+        running_gate_id: str | None = None,
+        blocking_action: str | None = None,
+        blocking_node_id: str | None = None,
+        retry_hint: str | None = None,
     ) -> tuple[bool, str | None, dict | None]:
         lock_path = self._lock_path(project_id)
         lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -59,6 +65,9 @@ class LockManager:
         payload = {
             "lock_owner_id": lock_owner_id,
             "running_gate_id": running_gate_id,
+            "blocking_action": blocking_action,
+            "blocking_node_id": blocking_node_id,
+            "retry_hint": retry_hint or "wait_completion",
             "heartbeat_ts": _utc_ts(),
         }
         try:
@@ -71,6 +80,9 @@ class LockManager:
         except FileExistsError:
             existing = self._read_lock(lock_path)
             return False, existing.get("running_gate_id") if existing else None, None
+
+    def lock_info(self, project_id: str) -> dict | None:
+        return self._read_lock(self._lock_path(project_id))
 
     def heartbeat(self, project_id: str, lock_owner_id: str) -> bool:
         lock_path = self._lock_path(project_id)

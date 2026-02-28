@@ -41,6 +41,19 @@
   - `tree_state.node_registry[*].hierarchical_number`
   - `tree_state.node_registry[*].short_title`
   - `display_name` and `full_path` are computed in UI/backend helpers and not stored.
+- Graph collapse behavior is UI-only (session scope):
+  - default collapsed: `locked`, `closed`
+  - default expanded: `draft`, `planned`, `running`, `blocked`, `needs_replan`
+  - manual toggle overrides defaults until page reload
+  - collapsed badge `+N` counts direct hidden children only
+- To inspect version history files:
+  - `versions/version_index.json`
+  - `versions/v_*.json`
+  - `active_version_id` points to current timeline head.
+- Restore APIs:
+  - `GET /v1/projects/{project_id}/versions`
+  - `GET /v1/projects/{project_id}/versions/{version_id}/snapshot`
+  - `POST /v1/projects/{project_id}/versions/{version_id}/restore`
 
 ## Tests
 

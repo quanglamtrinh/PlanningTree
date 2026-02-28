@@ -1,7 +1,14 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, api } from "../client";
-import type { AuditEvent, NodeRecord, ProjectSummary, Snapshot, SplitWarning } from "../contracts";
+import type {
+  AuditEvent,
+  NodeRecord,
+  ProjectSummary,
+  Snapshot,
+  SplitWarning,
+  VersionIndex,
+} from "../contracts";
 import { applyIncomingEvent, initialWsState } from "../store";
 import { createSseManager, type SseStatus } from "../sseManager";
 import { resolveSelectedNodeId } from "../selection";
@@ -9,6 +16,7 @@ import { ContextLens } from "../features/context-lens/ContextLens";
 import { WorkflowGraph } from "../features/graph/WorkflowGraph";
 import { NodeDetailPanel } from "../features/node-detail/NodeDetailPanel";
 import { ReconfirmationPanel } from "../features/reconfirmation/ReconfirmationPanel";
+import { VersionNavigator } from "../features/version-navigator/VersionNavigator";
 
 function makeIdempotencyKey(): string {
   return `idem-${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -64,10 +72,18 @@ function toUserError(error: unknown): string {
         running_gate_id?: string;
         reason?: string;
         blocking_child_ids?: string[];
+        blocking_action?: string;
+        blocking_node_id?: string;
+        retry_hint?: string;
       };
-      if (detail.reason === "resplit_blocked_running_or_closed") {
+      if (detail.reason === "resplit_blocked_running_descendant") {
         const ids = Array.isArray(detail.blocking_child_ids) ? detail.blocking_child_ids.join(", ") : "";
-        return `Cannot re-split while running/closed children exist${ids ? `: ${ids}` : ""}.`;
+        return `Cannot re-split while running descendants exist${ids ? `: ${ids}` : ""}.`;
+      }
+      if (detail.reason === "mutation_in_progress") {
+        const action = detail.blocking_action ?? "mutation";
+        const nodeInfo = detail.blocking_node_id ? ` on ${detail.blocking_node_id}` : "";
+        return `Another ${action} is in progress${nodeInfo}.`;
       }
       const runningGateId = detail.running_gate_id;
       const reason = detail.reason;
@@ -85,6 +101,28 @@ function findNode(nodes: NodeRecord[], nodeId: string | null): NodeRecord | null
   return nodes.find((node) => node.id === nodeId) ?? null;
 }
 
+function hasActiveChildren(nodes: NodeRecord[], nodeId: string | null): boolean {
+  if (!nodeId) {
+    return false;
+  }
+  const node = nodes.find((item) => item.id === nodeId);
+  if (!node || !Array.isArray(node.children_ids)) {
+    return false;
+  }
+  const nodeById = new Map(nodes.map((item) => [item.id, item]));
+  for (const childId of node.children_ids) {
+    const child = nodeById.get(childId);
+    if (!child) {
+      continue;
+    }
+    if (child.is_superseded) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
 export function App() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
@@ -93,6 +131,12 @@ export function App() {
   const [logs, setLogs] = useState<string[]>([]);
   const [sseStatus, setSseStatus] = useState<SseStatus>("disconnected");
   const [errorBanner, setErrorBanner] = useState<string>("");
+  const [versionIndex, setVersionIndex] = useState<VersionIndex | null>(null);
+  const [isPreviewMode, setIsPreviewMode] = useState(false);
+  const [previewVersionId, setPreviewVersionId] = useState<string | null>(null);
+  const [staleWhilePreview, setStaleWhilePreview] = useState(false);
+  const [showSuperseded, setShowSuperseded] = useState(false);
+  const [collapseOverrides, setCollapseOverrides] = useState<Record<string, boolean>>({});
 
   const [isCreatingNode, setIsCreatingNode] = useState(false);
   const [planningNodeId, setPlanningNodeId] = useState<string | null>(null);
@@ -117,11 +161,30 @@ export function App() {
   const [rootPrompt, setRootPrompt] = useState("Create task -> plan -> run 1 gate");
   const [rootContextInput, setRootContextInput] = useState('{"why":"Prove WS v1 flow"}');
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const previewModeRef = useRef(false);
 
   const currentNodeId = snapshot?.tree_state.current_node_id ?? null;
   const nodes = Array.isArray(snapshot?.tree_state?.node_registry)
     ? snapshot.tree_state.node_registry
     : [];
+
+  const handleToggleCollapse = useCallback(
+    (nodeId: string) => {
+      const node = nodes.find((item) => item.id === nodeId);
+      if (!node) {
+        return;
+      }
+      setCollapseOverrides((prev) => {
+        const hasOverride = Object.prototype.hasOwnProperty.call(prev, nodeId);
+        const current = hasOverride ? prev[nodeId] : node.status === "locked" || node.status === "closed";
+        return {
+          ...prev,
+          [nodeId]: !current,
+        };
+      });
+    },
+    [nodes]
+  );
 
   const effectiveSelectedNodeId = useMemo(() => {
     if (!snapshot) {
@@ -134,16 +197,44 @@ export function App() {
     () => findNode(nodes, effectiveSelectedNodeId),
     [nodes, effectiveSelectedNodeId]
   );
+  const selectedNodeHasActiveChildren = useMemo(
+    () => hasActiveChildren(nodes, selectedNode?.id ?? null),
+    [nodes, selectedNode?.id]
+  );
 
   const reconfirmations = Array.isArray(snapshot?.working_layer?.pending_plan_reconfirmations)
     ? snapshot.working_layer.pending_plan_reconfirmations
     : [];
 
   useEffect(() => {
+    previewModeRef.current = isPreviewMode;
+  }, [isPreviewMode]);
+
+  useEffect(() => {
     if (effectiveSelectedNodeId && effectiveSelectedNodeId !== selectedNodeId) {
       setSelectedNodeId(effectiveSelectedNodeId);
     }
   }, [effectiveSelectedNodeId, selectedNodeId]);
+
+  useEffect(() => {
+    if (nodes.length === 0) {
+      setCollapseOverrides({});
+      return;
+    }
+    setCollapseOverrides((prev) => {
+      const nodeIds = new Set(nodes.map((node) => node.id));
+      let changed = false;
+      const next: Record<string, boolean> = {};
+      for (const [nodeId, collapsed] of Object.entries(prev)) {
+        if (nodeIds.has(nodeId)) {
+          next[nodeId] = collapsed;
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [nodes]);
 
   useEffect(() => {
     setSplitWarnings([]);
@@ -180,6 +271,12 @@ export function App() {
     return data;
   }
 
+  async function refreshVersions(projectId: string) {
+    const data = await api.listVersions(projectId);
+    setVersionIndex(data);
+    return data;
+  }
+
   useEffect(() => {
     refreshProjects().catch((error) => {
       const message = toUserError(error);
@@ -191,30 +288,51 @@ export function App() {
   useEffect(() => {
     if (!selectedProjectId) {
       setSnapshot(null);
+      setVersionIndex(null);
       setWsState(initialWsState);
       setSseStatus("disconnected");
+      setIsPreviewMode(false);
+      setPreviewVersionId(null);
+      setStaleWhilePreview(false);
+      setCollapseOverrides({});
       return;
     }
     setWsState(initialWsState);
     setSnapshot(null);
+    setVersionIndex(null);
     setSelectedNodeId(null);
     setSplitWarnings([]);
     setLastSplitMode(null);
+    setIsPreviewMode(false);
+    setPreviewVersionId(null);
+    setStaleWhilePreview(false);
+    setCollapseOverrides({});
 
     const manager = createSseManager({
       initialSeq: 0,
       fetchSnapshot: () => refreshSnapshot(selectedProjectId),
       eventsUrl: (fromSeq) => api.eventsUrl(selectedProjectId, fromSeq),
       onSnapshot: (nextSnapshot) => {
+        if (previewModeRef.current) {
+          setStaleWhilePreview(true);
+          return;
+        }
         setSnapshot(nextSnapshot);
         setWsState((state) => ({
           ...state,
           lastSeq: Math.max(state.lastSeq, nextSnapshot.last_audit_seq),
         }));
+        void refreshVersions(selectedProjectId).catch(() => undefined);
       },
       onEvent: (event: AuditEvent) => {
+        if (previewModeRef.current) {
+          setStaleWhilePreview(true);
+          return;
+        }
         setWsState((state) => applyIncomingEvent(state, event));
-        void refreshSnapshot(selectedProjectId).catch(() => undefined);
+        void refreshSnapshot(selectedProjectId)
+          .then(() => refreshVersions(selectedProjectId))
+          .catch(() => undefined);
       },
       onStatus: setSseStatus,
     });
@@ -251,6 +369,7 @@ export function App() {
       setSelectedProjectId(result.project_id);
       await refreshProjects();
       await refreshSnapshot(result.project_id);
+      await refreshVersions(result.project_id);
     });
   }
 
@@ -278,22 +397,47 @@ export function App() {
       setIsSavingPrompt(true);
       await api.updateNodePrompt(selectedProjectId, selectedNode.id, prompt);
       await refreshSnapshot(selectedProjectId);
+      await refreshVersions(selectedProjectId);
     });
     setIsSavingPrompt(false);
   }
 
   async function handleSplit(mode: "walking_skeleton" | "slice", promptOverride?: string) {
-    if (!selectedProjectId || !selectedNode) return;
+    if (!selectedProjectId || !selectedNode || isPreviewMode) return;
+    const requiresConfirm = selectedNodeHasActiveChildren;
+    if (requiresConfirm) {
+      const approved =
+        typeof window !== "undefined" && typeof window.confirm === "function"
+          ? window.confirm(
+              "This will replace current children. Previous tree remains in version history. Continue?"
+            )
+          : true;
+      if (!approved) {
+        return;
+      }
+    }
     await withErrorBoundary(async () => {
       setSplitLoadingMode(mode);
-      const output = await api.splitNode(selectedProjectId, selectedNode.id, mode, promptOverride);
+      const output = await api.splitNode(
+        selectedProjectId,
+        selectedNode.id,
+        mode,
+        promptOverride,
+        requiresConfirm
+      );
       setSplitWarnings(Array.isArray(output.split_warnings) ? output.split_warnings : []);
       setLastSplitMode(mode);
       appendLog(output);
-      await refreshSnapshot(selectedProjectId);
+      const nextSnapshot = await refreshSnapshot(selectedProjectId);
+      await refreshVersions(selectedProjectId);
       const created = Array.isArray(output.created_node_ids) ? output.created_node_ids : [];
       if (created.length > 0) {
-        setSelectedNodeId(created[0]);
+        const byId = new Map(nextSnapshot.tree_state.node_registry.map((item) => [item.id, item]));
+        const firstActionable = created.find((id) => {
+          const node = byId.get(id);
+          return node && !node.is_superseded && node.status !== "locked";
+        });
+        setSelectedNodeId(firstActionable ?? created[0]);
       }
     });
     setSplitLoadingMode(null);
@@ -308,7 +452,7 @@ export function App() {
   }
 
   async function handlePlanGates(nodeId?: string) {
-    if (!selectedProjectId) return;
+    if (!selectedProjectId || isPreviewMode) return;
     const targetNodeId = nodeId ?? selectedNode?.id;
     if (!targetNodeId) return;
     await withErrorBoundary(async () => {
@@ -324,7 +468,7 @@ export function App() {
   }
 
   async function handleRunFirstGate() {
-    if (!selectedProjectId || !selectedNode) return;
+    if (!selectedProjectId || !selectedNode || isPreviewMode) return;
     await withErrorBoundary(async () => {
       setIsRunningGate(true);
       const gateId = selectedNode.gate_plan?.[0]?.gate_id ?? "GATE_01";
@@ -341,19 +485,20 @@ export function App() {
   }
 
   async function handleRollback() {
-    if (!selectedProjectId || !snapshot?.tree_state.current_gate_id) return;
+    if (!selectedProjectId || !snapshot?.tree_state.current_gate_id || isPreviewMode) return;
     const targetGateId = snapshot.tree_state.current_gate_id;
     await withErrorBoundary(async () => {
       setIsRollingBack(true);
       const output = await api.rollback(selectedProjectId, targetGateId);
       appendLog(output);
       await refreshSnapshot(selectedProjectId);
+      await refreshVersions(selectedProjectId);
     });
     setIsRollingBack(false);
   }
 
   async function handleResetProject() {
-    if (!selectedProjectId) return;
+    if (!selectedProjectId || isPreviewMode) return;
     await withErrorBoundary(async () => {
       setIsResettingProject(true);
       const output = await api.resetProject(selectedProjectId);
@@ -361,8 +506,63 @@ export function App() {
       setSelectedNodeId("NODE_ROOT");
       setSplitWarnings([]);
       await refreshSnapshot(selectedProjectId);
+      await refreshVersions(selectedProjectId);
     });
     setIsResettingProject(false);
+  }
+
+  async function handleFinishTask() {
+    if (!selectedProjectId || !selectedNode || isPreviewMode) {
+      return;
+    }
+    await withErrorBoundary(async () => {
+      setPlanningNodeId(selectedNode.id);
+      const output = await api.closeNode(selectedProjectId, selectedNode.id);
+      appendLog(output);
+      await refreshSnapshot(selectedProjectId);
+      await refreshVersions(selectedProjectId);
+    });
+    setPlanningNodeId(null);
+  }
+
+  async function handlePreviewVersion(versionId: string) {
+    if (!selectedProjectId) {
+      return;
+    }
+    await withErrorBoundary(async () => {
+      const versionSnapshot = await api.getVersionSnapshot(selectedProjectId, versionId);
+      setSnapshot(versionSnapshot);
+      setPreviewVersionId(versionId);
+      setIsPreviewMode(true);
+      setStaleWhilePreview(false);
+    });
+  }
+
+  async function handleReturnToLive() {
+    if (!selectedProjectId) {
+      return;
+    }
+    await withErrorBoundary(async () => {
+      setIsPreviewMode(false);
+      setPreviewVersionId(null);
+      setStaleWhilePreview(false);
+      await refreshSnapshot(selectedProjectId);
+      await refreshVersions(selectedProjectId);
+    });
+  }
+
+  async function handleRestoreVersion(versionId: string) {
+    if (!selectedProjectId || isPreviewMode) {
+      return;
+    }
+    await withErrorBoundary(async () => {
+      const output = await api.restoreVersion(selectedProjectId, versionId);
+      appendLog(output);
+      await refreshSnapshot(selectedProjectId);
+      await refreshVersions(selectedProjectId);
+      setPreviewVersionId(null);
+      setStaleWhilePreview(false);
+    });
   }
 
   const selectedNodeNeedsReplan = selectedNode?.status === "needs_replan";
@@ -453,32 +653,33 @@ export function App() {
         </div>
         <div className="rack-actions">
           <button onClick={handleCreateProject}>Create</button>
-          <button onClick={handleCreateNode} disabled={!selectedProjectId || isCreatingNode}>
+          <button onClick={handleCreateNode} disabled={!selectedProjectId || isCreatingNode || isPreviewMode}>
             {isCreatingNode ? "Creating..." : "Create Node"}
           </button>
           <button
             onClick={() => void handlePlanGates()}
-            disabled={!selectedProjectId || !selectedNode || planningNodeId !== null}
+            disabled={!selectedProjectId || !selectedNode || planningNodeId !== null || isPreviewMode}
           >
             {planningNodeId ? "Planning..." : "Plan Gates"}
           </button>
           <button
             onClick={() => void handleRunFirstGate()}
-            disabled={!selectedProjectId || !selectedNode || isRunningGate}
+            disabled={!selectedProjectId || !selectedNode || isRunningGate || isPreviewMode}
           >
             {isRunningGate ? "Running Gate..." : "Run First Gate"}
           </button>
           <button
             onClick={handleRollback}
-            disabled={!snapshot?.tree_state.current_gate_id || isRollingBack}
+            disabled={!snapshot?.tree_state.current_gate_id || isRollingBack || isPreviewMode}
           >
             {isRollingBack ? "Rolling Back..." : "Rollback Current Gate"}
           </button>
-          <button onClick={handleResetProject} disabled={!selectedProjectId || isResettingProject}>
+          <button onClick={handleResetProject} disabled={!selectedProjectId || isResettingProject || isPreviewMode}>
             {isResettingProject ? "Resetting..." : "Reset Project"}
           </button>
         </div>
         {isRunningGate ? <p data-testid="action-loading-run-gate">Running gate request...</p> : null}
+        {isPreviewMode ? <p className="hint-warning">Preview mode: mutation actions are disabled.</p> : null}
         {selectedNodeNeedsReplan ? (
           <p className="hint-warning">Selected node is `needs_replan`; run Plan Gates first.</p>
         ) : null}
@@ -497,11 +698,24 @@ export function App() {
             </div>
             <span className="nodes-pill">{nodes.length} nodes</span>
           </div>
+          <div className="inline-actions" style={{ padding: "8px 14px", borderBottom: "1px solid #d8d2bf" }}>
+            <button type="button" onClick={() => setShowSuperseded((value) => !value)}>
+              {showSuperseded ? "Hide superseded" : "Show superseded"}
+            </button>
+          </div>
           <WorkflowGraph
             nodes={nodes}
             currentNodeId={currentNodeId}
             selectedNodeId={effectiveSelectedNodeId}
             onNodeClick={(nodeId) => setSelectedNodeId(nodeId)}
+            collapseOverrides={collapseOverrides}
+            onToggleCollapse={handleToggleCollapse}
+            onVisibleSelectionFallback={(nodeId) => {
+              if (nodeId !== selectedNodeId) {
+                setSelectedNodeId(nodeId);
+              }
+            }}
+            showSuperseded={showSuperseded}
           />
         </section>
 
@@ -511,6 +725,8 @@ export function App() {
             selectedNode={selectedNode}
             currentNodeId={currentNodeId}
             statusAlias={selectedStatusAlias}
+            hasActiveChildren={selectedNodeHasActiveChildren}
+            isPreviewMode={isPreviewMode}
             splitWarnings={splitWarnings}
             splitLoadingMode={splitLoadingMode}
             isSavingPrompt={isSavingPrompt}
@@ -521,6 +737,7 @@ export function App() {
             onPlanGates={async () => {
               await handlePlanGates();
             }}
+            onFinishTask={handleFinishTask}
             onSavePrompt={handleSaveNodePrompt}
             onRetrySplit={handleRetrySplit}
           />
@@ -534,6 +751,16 @@ export function App() {
           />
         </aside>
       </main>
+
+      <VersionNavigator
+        versionIndex={versionIndex}
+        isPreviewMode={isPreviewMode}
+        previewVersionId={previewVersionId}
+        staleWhilePreview={staleWhilePreview}
+        onPreviewVersion={handlePreviewVersion}
+        onRestoreVersion={handleRestoreVersion}
+        onReturnToLive={handleReturnToLive}
+      />
 
       <section className="debug-grid">
         <section className="panel">

@@ -170,6 +170,36 @@ button:disabled {
   stroke: #4258bf !important;
 }
 
+.graph-collapse-toggle {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid #b5bbca;
+  background: #f2f4fb;
+  color: #354c9e;
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 700;
+}
+
+.graph-collapse-toggle:hover {
+  background: #e4e9f8;
+}
+
+.graph-collapsed-count {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 10px;
+  font-weight: 700;
+  border: 1px solid #c5bfd9;
+  background: #f0eefe;
+  color: #5a4aa0;
+}
+
 .lens-panel {
   display: grid;
   gap: 10px;
@@ -291,6 +321,95 @@ button:disabled {
 .hint-warning {
   margin: 6px 0 0;
   color: #8c4500;
+}
+
+.version-nav {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 50;
+}
+
+.version-nav-button {
+  border-radius: 999px;
+  min-width: 56px;
+  font-weight: 700;
+  background: #e7e2cf;
+}
+
+.version-nav-panel {
+  margin-top: 8px;
+  width: min(440px, 90vw);
+  max-height: 62vh;
+  overflow: auto;
+  border: 1px solid #cfc8af;
+  border-radius: 12px;
+  background: #f9f7ec;
+  padding: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.14);
+}
+
+.version-nav-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.version-preview-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  background: #f6ead2;
+  border: 1px solid #d8bf89;
+  border-radius: 8px;
+  padding: 8px;
+  margin-bottom: 8px;
+}
+
+.version-nav-list {
+  display: grid;
+  gap: 8px;
+}
+
+.version-row {
+  border: 1px solid #d5d0bc;
+  border-radius: 8px;
+  background: #faf9f1;
+  padding: 8px;
+  display: grid;
+  gap: 5px;
+}
+
+.version-row.is-active {
+  border-color: #7a8cc8;
+}
+
+.version-row.is-preview {
+  border-color: #c78c4c;
+}
+
+.version-row-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.version-row-meta {
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+  color: #5e6370;
+}
+
+.version-tag {
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 10px;
+  border: 1px solid #cfc9b5;
+  background: #ece6d2;
 }
 
 @media (max-width: 1280px) {

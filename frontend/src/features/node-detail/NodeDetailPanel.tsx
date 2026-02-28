@@ -6,12 +6,15 @@ type Props = {
   selectedNode: NodeRecord | null;
   currentNodeId: string | null;
   statusAlias: string;
+  hasActiveChildren: boolean;
+  isPreviewMode: boolean;
   splitWarnings: SplitWarning[];
   splitLoadingMode: "walking_skeleton" | "slice" | null;
   isSavingPrompt: boolean;
   planningNodeId: string | null;
   onSplitNode: (mode: "walking_skeleton" | "slice", promptOverride?: string) => Promise<void>;
   onPlanGates: () => Promise<void>;
+  onFinishTask: () => Promise<void>;
   onSavePrompt: (prompt: string) => Promise<void>;
   onRetrySplit: () => Promise<void>;
 };
@@ -20,12 +23,15 @@ export function NodeDetailPanel({
   selectedNode,
   currentNodeId,
   statusAlias,
+  hasActiveChildren,
+  isPreviewMode,
   splitWarnings,
   splitLoadingMode,
   isSavingPrompt,
   planningNodeId,
   onSplitNode,
   onPlanGates,
+  onFinishTask,
   onSavePrompt,
   onRetrySplit,
 }: Props) {
@@ -56,6 +62,10 @@ export function NodeDetailPanel({
   const isPlanning = planningNodeId === selectedNode.id;
   const planningModeLabel = selectedNode.planning_mode ?? "unset";
   const isSuperseded = Boolean(selectedNode.is_superseded);
+  const status = selectedNode.status;
+  const canSplit = !isSuperseded && !isPreviewMode && (status === "draft" || status === "planned");
+  const canFinish = canSplit && !hasActiveChildren;
+  const canPlanReplan = !isSuperseded && !isPreviewMode && status === "needs_replan";
 
   return (
     <section className="panel" data-testid="node-detail-panel">
@@ -79,32 +89,46 @@ export function NodeDetailPanel({
       <div className="inline-actions">
         <button
           type="button"
-          disabled={isSavingPrompt || isSuperseded}
+          disabled={isSavingPrompt || isSuperseded || isPreviewMode}
           onClick={() => void onSavePrompt(promptDraft)}
         >
           {isSavingPrompt ? "Saving..." : "Save Prompt"}
         </button>
       </div>
 
-      <div className="inline-actions">
-        <button
-          type="button"
-          onClick={() => void onSplitNode("walking_skeleton", promptDraft)}
-          disabled={splitLoadingMode !== null || isSuperseded}
-        >
-          {splitLoadingMode === "walking_skeleton" ? "Splitting WS..." : "Walking Skeleton"}
-        </button>
-        <button
-          type="button"
-          onClick={() => void onSplitNode("slice", promptDraft)}
-          disabled={splitLoadingMode !== null || isSuperseded}
-        >
-          {splitLoadingMode === "slice" ? "Splitting Slice..." : "Slice"}
-        </button>
-        <button type="button" onClick={() => void onPlanGates()} disabled={isPlanning || isSuperseded}>
-          {isPlanning ? "Planning..." : "Finish Task"}
-        </button>
-      </div>
+      {canSplit ? (
+        <div className="inline-actions">
+          <button
+            type="button"
+            onClick={() => void onSplitNode("walking_skeleton", promptDraft)}
+            disabled={splitLoadingMode !== null}
+          >
+            {splitLoadingMode === "walking_skeleton" ? "Splitting WS..." : "Walking Skeleton"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void onSplitNode("slice", promptDraft)}
+            disabled={splitLoadingMode !== null}
+          >
+            {splitLoadingMode === "slice" ? "Splitting Slice..." : "Slice"}
+          </button>
+          {canFinish ? (
+            <button type="button" onClick={() => void onFinishTask()} disabled={isPlanning}>
+              {isPlanning ? "Closing..." : "Finish Task"}
+            </button>
+          ) : (
+            <span className="hint-warning">Finish is disabled while this node has active children.</span>
+          )}
+        </div>
+      ) : null}
+
+      {canPlanReplan ? (
+        <div className="inline-actions">
+          <button type="button" onClick={() => void onPlanGates()} disabled={isPlanning}>
+            {isPlanning ? "Planning..." : "Plan Gates"}
+          </button>
+        </div>
+      ) : null}
 
       {splitWarnings.length > 0 ? (
         <div>
@@ -140,6 +164,12 @@ export function NodeDetailPanel({
       </div>
       {selectedNode.status === "needs_replan" ? (
         <p className="hint-warning">Plan gates before running: this node is `needs_replan`.</p>
+      ) : null}
+      {selectedNode.status === "locked" ? (
+        <p className="hint-warning">Node is locked and not actionable yet.</p>
+      ) : null}
+      {selectedNode.status === "closed" ? (
+        <p className="hint-warning">Node is closed. Use Version History to restore older state.</p>
       ) : null}
       {selectedNode.is_superseded ? (
         <p className="hint-warning">This node is superseded and kept for history only.</p>

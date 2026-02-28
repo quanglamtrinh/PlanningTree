@@ -100,6 +100,59 @@ class LangGraphRunner:
         thread.start()
         return stop_event, thread
 
+    def _acquire_mutation_lock(
+        self,
+        project_id: str,
+        *,
+        action: str,
+        node_id: str | None = None,
+        retry_hint: str = "wait_completion",
+        running_gate_id: str | None = None,
+    ) -> tuple[str, dict[str, Any] | None]:
+        lock_owner_id = new_id("lock")
+        acquired, blocking_gate_id, reclaimed_info = self.lock_manager.acquire(
+            project_id=project_id,
+            lock_owner_id=lock_owner_id,
+            running_gate_id=running_gate_id,
+            blocking_action=action,
+            blocking_node_id=node_id,
+            retry_hint=retry_hint,
+        )
+        if not acquired:
+            lock_info = self.lock_manager.lock_info(project_id) or {}
+            raise ConflictError(
+                "A mutation is already in progress",
+                running_gate_id=blocking_gate_id,
+                reason="mutation_in_progress",
+                blocking_action=str(lock_info.get("blocking_action") or "run_gate"),
+                blocking_node_id=(
+                    str(lock_info.get("blocking_node_id"))
+                    if lock_info.get("blocking_node_id") is not None
+                    else None
+                ),
+                retry_hint=str(lock_info.get("retry_hint") or "wait_completion"),
+            )
+        return lock_owner_id, reclaimed_info
+
+    def _run_with_project_lock(
+        self,
+        *,
+        project_id: str,
+        action: str,
+        node_id: str | None,
+        callback,
+    ):
+        lock_owner_id, _ = self._acquire_mutation_lock(
+            project_id=project_id,
+            action=action,
+            node_id=node_id,
+            retry_hint="wait_completion",
+        )
+        try:
+            return callback()
+        finally:
+            self.lock_manager.release(project_id, lock_owner_id)
+
     def create_project(
         self,
         name: str,
@@ -130,7 +183,12 @@ class LangGraphRunner:
 
     def create_node(self, project_id: str, **kwargs: Any) -> RunnerResult:
         self._checkpoint(project_id, "create_node:start", {"args": kwargs})
-        result = self.orchestrator.create_node(project_id=project_id, **kwargs)
+        result = self._run_with_project_lock(
+            project_id=project_id,
+            action="create_node",
+            node_id=kwargs.get("parent_id"),
+            callback=lambda: self.orchestrator.create_node(project_id=project_id, **kwargs),
+        )
         events = result.get("events", [])
         self.event_broker.publish(project_id, events)
         self._checkpoint(project_id, "create_node:done", {"node_id": result.get("node_id")})
@@ -138,7 +196,12 @@ class LangGraphRunner:
 
     def update_node(self, project_id: str, node_id: str, prompt: str) -> RunnerResult:
         self._checkpoint(project_id, "update_node:start", {"node_id": node_id})
-        result = self.orchestrator.update_node_prompt(project_id, node_id, prompt)
+        result = self._run_with_project_lock(
+            project_id=project_id,
+            action="update_node_prompt",
+            node_id=node_id,
+            callback=lambda: self.orchestrator.update_node_prompt(project_id, node_id, prompt),
+        )
         events = result.get("events", [])
         self.event_broker.publish(project_id, events)
         self._checkpoint(project_id, "update_node:done", {"node_id": node_id})
@@ -150,13 +213,20 @@ class LangGraphRunner:
         node_id: str,
         mode: str,
         prompt_override: str | None = None,
+        confirmed: bool = False,
     ) -> RunnerResult:
         self._checkpoint(project_id, "split_node:start", {"node_id": node_id, "mode": mode})
-        result = self.orchestrator.split_node(
+        result = self._run_with_project_lock(
             project_id=project_id,
+            action="split_node",
             node_id=node_id,
-            mode=mode,
-            prompt_override=prompt_override,
+            callback=lambda: self.orchestrator.split_node(
+                project_id=project_id,
+                node_id=node_id,
+                mode=mode,
+                prompt_override=prompt_override,
+                confirmed=confirmed,
+            ),
         )
         events = result.get("events", [])
         self.event_broker.publish(project_id, events)
@@ -165,7 +235,12 @@ class LangGraphRunner:
 
     def plan_gates(self, project_id: str, node_id: str) -> RunnerResult:
         self._checkpoint(project_id, "plan_gates:start", {"node_id": node_id})
-        result = self.orchestrator.plan_gates(project_id, node_id)
+        result = self._run_with_project_lock(
+            project_id=project_id,
+            action="plan_gates",
+            node_id=node_id,
+            callback=lambda: self.orchestrator.plan_gates(project_id, node_id),
+        )
         events = result.get("events", [])
         self.event_broker.publish(project_id, events)
         self._checkpoint(project_id, "plan_gates:done", {"node_id": node_id})
@@ -197,16 +272,13 @@ class LangGraphRunner:
             }
             return RunnerResult(payload=payload, events=[])
 
-        lock_owner_id = new_id("lock")
-        acquired, running_gate_id, reclaimed_info = self.lock_manager.acquire(
-            project_id, lock_owner_id, running_gate_id=gate_id
+        lock_owner_id, reclaimed_info = self._acquire_mutation_lock(
+            project_id=project_id,
+            action="run_gate",
+            node_id=node_id,
+            retry_hint="wait_completion",
+            running_gate_id=gate_id,
         )
-        if not acquired:
-            raise ConflictError(
-                "A gate is already running",
-                running_gate_id=running_gate_id,
-                reason="gate_already_running",
-            )
 
         marker_events: list[dict[str, Any]] = []
         if reclaimed_info:
@@ -302,7 +374,12 @@ class LangGraphRunner:
 
     def close_node(self, project_id: str, node_id: str) -> RunnerResult:
         self._checkpoint(project_id, "close_node:start", {"node_id": node_id})
-        result = self.orchestrator.close_node(project_id, node_id)
+        result = self._run_with_project_lock(
+            project_id=project_id,
+            action="close_node",
+            node_id=node_id,
+            callback=lambda: self.orchestrator.close_node(project_id, node_id),
+        )
         events = result.get("events", [])
         self.event_broker.publish(project_id, events)
         self._checkpoint(project_id, "close_node:done", {"node_id": node_id})
@@ -310,7 +387,12 @@ class LangGraphRunner:
 
     def reset_project(self, project_id: str) -> RunnerResult:
         self._checkpoint(project_id, "reset_project:start", {})
-        result = self.orchestrator.reset_project(project_id)
+        result = self._run_with_project_lock(
+            project_id=project_id,
+            action="reset_project",
+            node_id="NODE_ROOT",
+            callback=lambda: self.orchestrator.reset_project(project_id),
+        )
         events = result.get("events", [])
         self.event_broker.publish(project_id, events)
         self._checkpoint(project_id, "reset_project:done", {})
@@ -318,8 +400,34 @@ class LangGraphRunner:
 
     def rollback(self, project_id: str, target_gate_id: str) -> RunnerResult:
         self._checkpoint(project_id, "rollback:start", {"target_gate_id": target_gate_id})
-        result = self.orchestrator.rollback(project_id, target_gate_id)
+        result = self._run_with_project_lock(
+            project_id=project_id,
+            action="gate_rollback",
+            node_id=None,
+            callback=lambda: self.orchestrator.rollback(project_id, target_gate_id),
+        )
         events = result.get("events", [])
         self.event_broker.publish(project_id, events)
         self._checkpoint(project_id, "rollback:done", {"target_gate_id": target_gate_id})
+        return RunnerResult(payload=result, events=events)
+
+    def list_versions(self, project_id: str) -> RunnerResult:
+        payload = self.orchestrator.list_versions(project_id)
+        return RunnerResult(payload=payload, events=[])
+
+    def get_version_snapshot(self, project_id: str, version_id: str) -> RunnerResult:
+        payload = self.orchestrator.get_version_snapshot(project_id, version_id)
+        return RunnerResult(payload=payload, events=[])
+
+    def restore_version(self, project_id: str, version_id: str) -> RunnerResult:
+        self._checkpoint(project_id, "restore_version:start", {"version_id": version_id})
+        result = self._run_with_project_lock(
+            project_id=project_id,
+            action="restore_version",
+            node_id=None,
+            callback=lambda: self.orchestrator.restore_version(project_id, version_id),
+        )
+        events = result.get("events", [])
+        self.event_broker.publish(project_id, events)
+        self._checkpoint(project_id, "restore_version:done", {"version_id": version_id})
         return RunnerResult(payload=result, events=events)

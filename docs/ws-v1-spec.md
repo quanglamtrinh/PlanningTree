@@ -1,4 +1,4 @@
-# Coding Agent Workflow — Project Overview (WS v1)
+# Coding Agent Workflow - Project Overview (WS v1)
 
 ## Goal
 Allow user + agent to take a big plan/task, split it into executable nodes, then execute incrementally with control.
@@ -44,9 +44,16 @@ UI expectations:
 - User can choose mode per node.
 - User can edit node prompt before execution.
 - Graph display name is computed at render:
-  - non-root: `{hierarchical_number} · {short_title}`
+  - non-root: `{hierarchical_number} - {short_title}`
   - root: `{short_title}`
 - Full path tooltip is computed on-the-fly, not persisted in snapshot.
+- Collapse is UI-only session state (not persisted):
+  - default collapsed: `locked`, `closed`
+  - default expanded: `draft`, `planned`, `running`, `blocked`, `needs_replan`
+  - manual toggle overrides default for current session
+- Collapsed badge `+N` counts direct hidden children only (not nested descendants).
+- If selection is hidden by collapse, UI selects nearest visible ancestor.
+- Graph zoom allows deep overview (`minZoom=0.05`, `maxZoom=2.0`).
 
 ## Planning Modes
 At each node, orchestrator recommends one mode; user may override without friction.
@@ -114,6 +121,37 @@ Execution shape:
 - `POST /v1/projects/{project_id}/nodes/{node_id}/split`
   - Split node by `mode=walking_skeleton|slice`.
   - Returns `created_node_ids`, `superseded_node_ids`, `split_source`, `split_revision`, `split_warnings`.
+
+## WS-04 v5 Additions
+
+### Node lifecycle
+- Runtime statuses now include `locked`.
+- Sequential execution rules:
+  - Split children start as: first `draft`, remaining `locked`.
+  - Closing a node unlocks the next locked sibling.
+  - Parent auto-closes when all active children are closed (except root).
+
+### Walking Skeleton topology
+- WS split is normalized to exactly:
+  - `2` epic siblings
+  - each epic has `3` phase siblings (`A/B/C`)
+
+### Versioned restore
+- Version history is append-only and branching via `parent_version_id`.
+- `v_0` is created at project initialization.
+- Restore flow creates a new version (`trigger=rollback_restore`) from the selected version as parent.
+- New endpoints:
+  - `GET /v1/projects/{project_id}/versions`
+  - `GET /v1/projects/{project_id}/versions/{version_id}/snapshot`
+  - `POST /v1/projects/{project_id}/versions/{version_id}/restore`
+
+### Mutation locking
+- All mutating operations are serialized per project.
+- Lock conflict response (`409`) includes:
+  - `reason=mutation_in_progress`
+  - `blocking_action`
+  - `blocking_node_id`
+  - `retry_hint`
 
 ## Creation vs Execution
 Creation and execution are separated.

@@ -20,10 +20,16 @@ class ConflictError(RuntimeError):
         message: str,
         running_gate_id: str | None = None,
         reason: str = "gate_already_running",
+        blocking_action: str | None = None,
+        blocking_node_id: str | None = None,
+        retry_hint: str = "wait_completion",
     ) -> None:
         super().__init__(message)
         self.running_gate_id = running_gate_id
         self.reason = reason
+        self.blocking_action = blocking_action
+        self.blocking_node_id = blocking_node_id
+        self.retry_hint = retry_hint
 
 
 class NotFoundError(RuntimeError):
@@ -114,6 +120,116 @@ class Orchestrator:
         active_children = self._active_child_nodes(snapshot, node_id)
         if active_children:
             raise ValueError(f"Node {node_id} has active children; execute a leaf node")
+
+    def _has_running_descendant(self, snapshot: dict[str, Any], node_id: str) -> tuple[bool, list[str]]:
+        node_by_id = self._node_index(snapshot)
+        start = node_by_id.get(node_id)
+        if start is None:
+            return False, []
+        queue = list(start.get("children_ids", []))
+        visited: set[str] = set()
+        running_ids: list[str] = []
+        while queue:
+            current_id = queue.pop(0)
+            if current_id in visited:
+                continue
+            visited.add(current_id)
+            node = node_by_id.get(current_id)
+            if node is None:
+                continue
+            if node.get("is_superseded"):
+                continue
+            if node.get("status") == "running":
+                running_ids.append(current_id)
+            queue.extend(
+                child_id
+                for child_id in node.get("children_ids", [])
+                if isinstance(child_id, str)
+            )
+        return bool(running_ids), running_ids
+
+    def _version_label(
+        self,
+        trigger: str,
+        snapshot: dict[str, Any],
+        trigger_node_id: str | None = None,
+        extra: dict[str, Any] | None = None,
+    ) -> str:
+        extra = extra or {}
+        resolved_node: dict[str, Any] | None = None
+        if trigger_node_id:
+            try:
+                resolved_node = self._find_node(snapshot, trigger_node_id)
+            except NotFoundError:
+                resolved_node = None
+        if trigger == "project_created":
+            return "Project initialized"
+        if trigger == "split_node":
+            name = (
+                self.compute_display_name(resolved_node)
+                if isinstance(resolved_node, dict)
+                else trigger_node_id or "node"
+            )
+            mode = str(extra.get("mode", "")).strip()
+            return f"Split {name}{f' ({mode})' if mode else ''}"
+        if trigger == "close_node":
+            name = (
+                self.compute_display_name(resolved_node)
+                if isinstance(resolved_node, dict)
+                else trigger_node_id or "node"
+            )
+            return f"Closed {name}"
+        if trigger == "gate_rollback":
+            gate_id = str(extra.get("gate_id", "")).strip()
+            return f"Gate rollback to {gate_id or 'checkpoint'}"
+        if trigger == "rollback_restore":
+            source_version = str(extra.get("source_version_id", "")).strip()
+            return f"Restored from {source_version or 'version'}"
+        if trigger == "reset_project":
+            return "Project reset"
+        if trigger == "update_node_prompt":
+            name = (
+                self.compute_display_name(resolved_node)
+                if isinstance(resolved_node, dict)
+                else trigger_node_id or "node"
+            )
+            return f"Updated prompt for {name}"
+        return "State updated"
+
+    def _record_version(
+        self,
+        project_id: str,
+        snapshot: dict[str, Any],
+        trigger: str,
+        trigger_node_id: str | None = None,
+        parent_version_id: str | None = None,
+        extra: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
+        version_record = self.storage.save_version(
+            project_id=project_id,
+            snapshot=snapshot,
+            trigger=trigger,
+            trigger_node_id=trigger_node_id,
+            parent_version_id=parent_version_id,
+            label=self._version_label(
+                trigger=trigger,
+                snapshot=snapshot,
+                trigger_node_id=trigger_node_id,
+                extra=extra,
+            ),
+        )
+        version_events = self.storage.append_raw_marker_events(
+            project_id,
+            [
+                {
+                    "type": "VERSION_CREATED",
+                    "node_id": trigger_node_id,
+                    "payload": version_record,
+                }
+            ],
+        )
+        refreshed_snapshot = self.storage.load_snapshot(project_id)
+        return version_record, version_events, refreshed_snapshot
 
     def _phase_label(self, phase_key: str | None) -> str:
         if phase_key == "A":
@@ -370,6 +486,7 @@ class Orchestrator:
         if parent_id is None:
             parent_id = "NODE_ROOT"
         parent = self._find_node(snapshot, parent_id)
+        active_children = self._active_child_nodes(snapshot, parent_id)
         node_id = new_id("NODE")
         prompt = ""
         if isinstance(goal_parse, dict):
@@ -399,7 +516,7 @@ class Orchestrator:
         }
 
         parent_number = str(parent.get("hierarchical_number", "")).strip()
-        active_position = len(self._active_child_nodes(snapshot, parent_id)) + 1
+        active_position = len(active_children) + 1
         if node_type == "phase":
             node_by_id = self._node_index(snapshot)
             anchor = self._find_epic_anchor_number(parent, node_by_id)
@@ -448,10 +565,17 @@ class Orchestrator:
             ],
             use_atomic_tx=True,
         )
+        version_record, version_events, refreshed_snapshot = self._record_version(
+            project_id=project_id,
+            snapshot=committed_snapshot,
+            trigger="update_node_prompt",
+            trigger_node_id=node_id,
+        )
         return {
             "node_id": node_id,
-            "snapshot": committed_snapshot,
-            "events": events,
+            "version_id": version_record.get("version_id"),
+            "snapshot": refreshed_snapshot,
+            "events": events + version_events,
         }
 
     def update_node_prompt(self, project_id: str, node_id: str, prompt: str) -> dict[str, Any]:
@@ -705,13 +829,14 @@ class Orchestrator:
         node_id: str,
         mode: str,
         prompt_override: str | None = None,
+        confirmed: bool = False,
     ) -> dict[str, Any]:
         split_mode = self._validate_split_mode(mode)
         snapshot = self.storage.load_snapshot(project_id)
         node = self._find_node(snapshot, node_id)
 
-        if node.get("status") == "running":
-            raise ValueError(f"Node {node_id} is running and cannot be split")
+        if node.get("status") in {"locked", "running", "blocked"}:
+            raise ValueError(f"Node {node_id} cannot be split in status {node.get('status')}")
         if node.get("status") == "closed":
             raise ValueError(f"Node {node_id} is closed and cannot be split")
 
@@ -763,16 +888,15 @@ class Orchestrator:
         self._normalize_or_rebuild_node_naming(updated)
 
         active_children = self._active_child_nodes(updated, node_id)
-        blocking_child_ids = [
-            child["id"]
-            for child in active_children
-            if child.get("status") in {"running", "closed"}
-        ]
+        _, running_descendants = self._has_running_descendant(updated, node_id)
+        blocking_child_ids = list(running_descendants)
         if blocking_child_ids:
             raise SplitConflictError(
-                "Cannot re-split: running or closed children exist",
+                "Cannot re-split: running descendants exist",
                 blocking_child_ids=blocking_child_ids,
             )
+        if active_children and not confirmed:
+            raise ValueError("Re-split requires confirmation")
 
         prior_revision = int(updated_node.get("split_revision", 1))
         next_revision = prior_revision + 1
@@ -790,25 +914,60 @@ class Orchestrator:
         created_nodes_by_id: dict[str, dict[str, Any]] = {}
 
         if split_mode == "walking_skeleton":
-            epics = planner_payload.get("epics", [])
+            epics_raw = planner_payload.get("epics", [])
             phases = planner_payload.get("phases_per_epic", {})
-            if not isinstance(epics, list) or not epics:
+            if not isinstance(epics_raw, list) or not epics_raw:
                 raise ValueError("walking_skeleton split_result must include epics")
             if not isinstance(phases, dict):
                 raise ValueError("walking_skeleton split_result must include phases_per_epic")
-            for epic_index, epic_item in enumerate(epics, start=1):
+
+            if len(epics_raw) != 2:
+                split_warnings.append(
+                    {
+                        "code": "ws_epic_count_normalized",
+                        "message": "Walking Skeleton was normalized to exactly 2 epics.",
+                        "recoverable": False,
+                        "action_hint": "review_split_result",
+                    }
+                )
+
+            normalized_epics: list[dict[str, str]] = []
+            for epic_index in range(2):
+                epic_item = epics_raw[epic_index] if epic_index < len(epics_raw) else {}
                 if isinstance(epic_item, dict):
-                    epic_id = str(epic_item.get("epic_id", "")).strip() or "WS-01"
+                    epic_id = str(epic_item.get("epic_id", "")).strip() or f"WS-{epic_index + 1:02d}"
                     epic_prompt = str(epic_item.get("prompt", "")).strip() or str(
                         epic_item.get("title", "")
                     ).strip()
                     epic_title = str(epic_item.get("title", epic_prompt)).strip()
                 else:
-                    epic_id = str(epic_item).strip() or "WS-01"
+                    epic_id = str(epic_item).strip() or f"WS-{epic_index + 1:02d}"
                     epic_prompt = epic_id
                     epic_title = epic_id
                 if not epic_prompt:
-                    raise ValueError("walking_skeleton epic prompt must be non-empty")
+                    epic_prompt = f"Epic {epic_index + 1}: {effective_prompt[:160]}"
+                if not epic_title:
+                    epic_title = epic_prompt
+                normalized_epics.append(
+                    {
+                        "epic_id": epic_id,
+                        "epic_prompt": epic_prompt,
+                        "epic_title": epic_title,
+                    }
+                )
+
+            seen_epic_ids: set[str] = set()
+            for idx, epic in enumerate(normalized_epics, start=1):
+                epic_id = str(epic.get("epic_id", "")).strip() or f"WS-{idx:02d}"
+                if epic_id in seen_epic_ids:
+                    epic_id = f"WS-{idx:02d}"
+                seen_epic_ids.add(epic_id)
+                epic["epic_id"] = epic_id
+
+            for epic_index, epic_data in enumerate(normalized_epics, start=1):
+                epic_id = epic_data["epic_id"]
+                epic_prompt = epic_data["epic_prompt"]
+                epic_title = epic_data["epic_title"]
                 epic_node = self._new_split_node(
                     parent=updated_node,
                     prompt=epic_prompt,
@@ -817,6 +976,7 @@ class Orchestrator:
                     planning_mode=None,
                     goal_parse_extra={"why": f"Walking Skeleton epic {epic_title}"},
                 )
+                epic_node["status"] = "draft" if epic_index == 1 else "locked"
                 self._merge_split_metadata(
                     epic_node,
                     {"ws_identity": {"epic_id": epic_id, "phase": None}},
@@ -842,24 +1002,19 @@ class Orchestrator:
 
                 phase_set = phases.get(epic_id)
                 if not isinstance(phase_set, dict):
-                    raise ValueError(
-                        f"walking_skeleton phases_per_epic missing entry for {epic_id}"
-                    )
-                phase_parent = epic_node
+                    phase_set = {}
                 for phase_key in ["A", "B", "C"]:
                     phase_entry = phase_set.get(phase_key)
-                    if not isinstance(phase_entry, dict):
-                        raise ValueError(
-                            f"walking_skeleton phase {phase_key} for {epic_id} must be object"
-                        )
-                    phase_prompt = str(phase_entry.get("prompt", "")).strip()
+                    phase_prompt = ""
+                    phase_dod = ""
+                    if isinstance(phase_entry, dict):
+                        phase_prompt = str(phase_entry.get("prompt", "")).strip()
+                        phase_dod = str(phase_entry.get("definition_of_done", "")).strip()
                     if not phase_prompt:
-                        raise ValueError(
-                            f"walking_skeleton phase {phase_key} for {epic_id} requires prompt"
-                        )
-                    phase_dod = str(phase_entry.get("definition_of_done", "")).strip()
+                        phase_label = self._phase_label(phase_key)
+                        phase_prompt = f"{phase_label} phase for {epic_title}".strip()
                     phase_node = self._new_split_node(
-                        parent=phase_parent,
+                        parent=epic_node,
                         prompt=phase_prompt,
                         node_type="phase",
                         transition_type="DEEPEN",
@@ -868,6 +1023,9 @@ class Orchestrator:
                             "why": f"Walking Skeleton phase {phase_key}",
                             "acceptance_criteria": [phase_dod] if phase_dod else [],
                         },
+                    )
+                    phase_node["status"] = (
+                        "draft" if epic_index == 1 and phase_key == "A" else "locked"
                     )
                     self._merge_split_metadata(
                         phase_node,
@@ -887,10 +1045,9 @@ class Orchestrator:
                         }
                     )
                     created_nodes_by_id[phase_node["id"]] = phase_node
-                    phase_parent.setdefault("children_ids", []).append(phase_node["id"])
+                    epic_node.setdefault("children_ids", []).append(phase_node["id"])
                     registry.append(phase_node)
                     created_node_ids.append(phase_node["id"])
-                    phase_parent = phase_node
         else:
             subtasks = planner_payload.get("subtasks", [])
             if not isinstance(subtasks, list) or not subtasks:
@@ -918,6 +1075,7 @@ class Orchestrator:
                         else [],
                     },
                 )
+                subtask_node["status"] = "draft" if subtask_index == 1 else "locked"
                 self._assign_node_naming(
                     subtask_node,
                     self._next_numeric_child_number(parent_number, subtask_index),
@@ -998,6 +1156,13 @@ class Orchestrator:
             event_blueprints,
             use_atomic_tx=True,
         )
+        version_record, version_events, refreshed_snapshot = self._record_version(
+            project_id=project_id,
+            snapshot=committed_snapshot,
+            trigger="split_node",
+            trigger_node_id=node_id,
+            extra={"mode": split_mode},
+        )
         return {
             "node_id": node_id,
             "created_node_ids": created_node_ids,
@@ -1007,10 +1172,11 @@ class Orchestrator:
             "split_revision": next_revision,
             "split_result": planner_payload,
             "split_warnings": split_warnings,
-            "snapshot_version": committed_snapshot.get("snapshot_version"),
-            "last_audit_seq": committed_snapshot.get("last_audit_seq"),
-            "snapshot": committed_snapshot,
-            "events": events,
+            "version_id": version_record.get("version_id"),
+            "snapshot_version": refreshed_snapshot.get("snapshot_version"),
+            "last_audit_seq": refreshed_snapshot.get("last_audit_seq"),
+            "snapshot": refreshed_snapshot,
+            "events": events + version_events,
         }
 
     def _resolve_reconfirmations_after_replan(
@@ -1062,6 +1228,8 @@ class Orchestrator:
         node = self._find_node(snapshot, node_id)
         if node.get("is_superseded"):
             raise ValueError(f"Node {node_id} is superseded")
+        if node.get("status") == "locked":
+            raise ValueError(f"Node {node_id} is locked")
         self._assert_leaf_node_for_execution(snapshot, node_id)
         transition_type = str(node.get("transition_type", "DEEPEN"))
         planning_context = project_planning_context(snapshot, node_id, transition_type)
@@ -1458,6 +1626,8 @@ class Orchestrator:
         if node.get("is_superseded"):
             raise ValueError(f"Node {node_id} is superseded")
         self._assert_leaf_node_for_execution(snapshot, node_id)
+        if node.get("status") == "locked":
+            raise ValueError(f"Node {node_id} is locked")
         if node.get("status") == "needs_replan":
             raise ValueError(f"Node {node_id} requires plan-gates before gate execution")
         if node.get("status") == "closed":
@@ -1680,16 +1850,26 @@ class Orchestrator:
             "events": committed_events,
         }
 
-    def _register_node_summary(self, snapshot: dict[str, Any], node_id: str) -> dict[str, Any]:
+    def _register_node_summary(
+        self,
+        snapshot: dict[str, Any],
+        node_id: str,
+        *,
+        goal_achieved: str | None = None,
+        children_summary_refs: list[str] | None = None,
+    ) -> dict[str, Any]:
         node = self._find_node(snapshot, node_id)
         summary_id = new_id("ns")
+        resolved_goal = goal_achieved
+        if not isinstance(resolved_goal, str) or not resolved_goal.strip():
+            resolved_goal = node.get("goal_parse", {}).get("what", "")
         node_summary = {
             "summary_id": summary_id,
             "node_id": node_id,
             "parent_id": node.get("parent_id"),
             "node_type": node["type"],
             "status": "closed",
-            "goal_achieved": node.get("goal_parse", {}).get("what", ""),
+            "goal_achieved": resolved_goal,
             "key_decisions": [
                 idx
                 for idx, item in enumerate(snapshot["persistent_layer"].get("decisions", []))
@@ -1709,43 +1889,276 @@ class Orchestrator:
             ],
             "created_at": utc_now(),
         }
+        if children_summary_refs:
+            node_summary["children_summary_refs"] = list(children_summary_refs)
         snapshot["persistent_layer"]["node_summaries"].append(node_summary)
         node["node_summary_ref"] = summary_id
         return node_summary
 
+    def _unlock_first_child_if_locked(
+        self,
+        snapshot: dict[str, Any],
+        parent_node_id: str,
+        event_blueprints: list[dict[str, Any]],
+    ) -> None:
+        children = self._active_child_nodes(snapshot, parent_node_id)
+        if not children:
+            return
+        first = children[0]
+        if first.get("status") != "locked":
+            return
+        assert_node_transition("locked", "draft")
+        first["status"] = "draft"
+        event_blueprints.append(
+            {
+                "type": "NODE_UNLOCKED",
+                "node_id": first.get("id"),
+                "payload": {
+                    "unlocked_by_node_id": parent_node_id,
+                    "reason": "parent_unlocked",
+                },
+            }
+        )
+
+    def _unlock_next_sibling(
+        self,
+        snapshot: dict[str, Any],
+        node_id: str,
+        event_blueprints: list[dict[str, Any]],
+    ) -> str | None:
+        node = self._find_node(snapshot, node_id)
+        parent_id = node.get("parent_id")
+        if not isinstance(parent_id, str):
+            return None
+        siblings = self._active_child_nodes(snapshot, parent_id)
+        sibling_ids = [item.get("id") for item in siblings if isinstance(item.get("id"), str)]
+        if node_id not in sibling_ids:
+            return None
+        start_index = sibling_ids.index(node_id)
+        for next_id in sibling_ids[start_index + 1 :]:
+            next_node = self._find_node(snapshot, next_id)
+            if next_node.get("status") != "locked":
+                continue
+            assert_node_transition("locked", "draft")
+            next_node["status"] = "draft"
+            event_blueprints.append(
+                {
+                    "type": "NODE_UNLOCKED",
+                    "node_id": next_id,
+                    "payload": {
+                        "unlocked_by_node_id": node_id,
+                        "parent_node_id": parent_id,
+                        "reason": "predecessor_closed",
+                    },
+                }
+            )
+            if next_node.get("type") == "epic":
+                self._unlock_first_child_if_locked(snapshot, next_id, event_blueprints)
+            return next_id
+        return None
+
+    def _auto_close_cascade(
+        self,
+        snapshot: dict[str, Any],
+        start_parent_id: str | None,
+        event_blueprints: list[dict[str, Any]],
+    ) -> None:
+        parent_id = start_parent_id
+        while isinstance(parent_id, str):
+            parent = self._find_node(snapshot, parent_id)
+            if parent.get("id") == "NODE_ROOT":
+                return
+            active_children = self._active_child_nodes(snapshot, parent_id)
+            if not active_children:
+                return
+            if any(child.get("status") != "closed" for child in active_children):
+                return
+            if parent.get("status") != "closed":
+                assert_node_transition(str(parent.get("status")), "closed")
+                parent["status"] = "closed"
+                child_summary_refs = [
+                    str(child.get("node_summary_ref"))
+                    for child in active_children
+                    if isinstance(child.get("node_summary_ref"), str)
+                ]
+                summary = self._register_node_summary(
+                    snapshot,
+                    parent_id,
+                    goal_achieved="Completed: all children finished",
+                    children_summary_refs=child_summary_refs,
+                )
+                event_blueprints.append(
+                    {
+                        "type": "NODE_AUTO_CLOSED",
+                        "node_id": parent_id,
+                        "payload": summary,
+                    }
+                )
+                event_blueprints.append(
+                    {
+                        "type": "NODE_SUMMARY_PROPAGATED",
+                        "node_id": parent_id,
+                        "payload": {
+                            "summary_id": summary["summary_id"],
+                            "parent_id": summary.get("parent_id"),
+                        },
+                    }
+                )
+            self._unlock_next_sibling(snapshot, parent_id, event_blueprints)
+            parent_id = parent.get("parent_id")
+
+    def _reconcile_enable_chain(
+        self,
+        snapshot: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        changes: list[dict[str, Any]] = []
+        node_by_id = self._node_index(snapshot)
+        for parent in snapshot["tree_state"].get("node_registry", []):
+            if not isinstance(parent, dict):
+                continue
+            active_children = self._active_child_nodes(snapshot, str(parent.get("id")))
+            if not active_children:
+                continue
+            closed_prefix_ended = False
+            first_non_closed_seen = False
+            for child in active_children:
+                node_id = str(child.get("id"))
+                current_status = str(child.get("status"))
+                if current_status == "running":
+                    closed_prefix_ended = True
+                    first_non_closed_seen = True
+                    continue
+                if not closed_prefix_ended:
+                    if current_status == "closed":
+                        continue
+                    closed_prefix_ended = True
+                    first_non_closed_seen = True
+                    if current_status != "draft":
+                        child["status"] = "draft"
+                        changes.append(
+                            {
+                                "node_id": node_id,
+                                "previous_status": current_status,
+                                "new_status": "draft",
+                                "reason": "first_non_closed_must_be_draft",
+                            }
+                        )
+                    continue
+                if not first_non_closed_seen:
+                    first_non_closed_seen = True
+                    continue
+                if current_status == "locked":
+                    continue
+                reason = (
+                    "closed_gap_after_non_closed"
+                    if current_status == "closed"
+                    else "non_closed_after_first_non_closed"
+                )
+                child["status"] = "locked"
+                changes.append(
+                    {
+                        "node_id": node_id,
+                        "previous_status": current_status,
+                        "new_status": "locked",
+                        "reason": reason,
+                    }
+                )
+        # Ensure every parent with active children has one actionable first node.
+        for parent in snapshot["tree_state"].get("node_registry", []):
+            if not isinstance(parent, dict):
+                continue
+            active_children = self._active_child_nodes(snapshot, str(parent.get("id")))
+            if not active_children:
+                continue
+            if any(str(item.get("status")) == "closed" for item in active_children):
+                continue
+            first = active_children[0]
+            first_status = str(first.get("status"))
+            if first_status == "running":
+                continue
+            if first_status != "draft":
+                first["status"] = "draft"
+                changes.append(
+                    {
+                        "node_id": str(first.get("id")),
+                        "previous_status": first_status,
+                        "new_status": "draft",
+                        "reason": "first_child_unlocked_after_reconcile",
+                    }
+                )
+            for sibling in active_children[1:]:
+                sibling_status = str(sibling.get("status"))
+                if sibling_status in {"locked", "closed", "running"}:
+                    continue
+                sibling["status"] = "locked"
+                changes.append(
+                    {
+                        "node_id": str(sibling.get("id")),
+                        "previous_status": sibling_status,
+                        "new_status": "locked",
+                        "reason": "sibling_locked_after_reconcile",
+                    }
+                )
+        # Keep node_by_id referenced to satisfy typing expectations.
+        _ = node_by_id
+        return changes
+
     def close_node(self, project_id: str, node_id: str) -> dict[str, Any]:
         snapshot = self.storage.load_snapshot(project_id)
         node = self._find_node(snapshot, node_id)
-        assert_node_transition(node["status"], "closed")
+        if node.get("is_superseded"):
+            raise ValueError(f"Node {node_id} is superseded")
+        if node.get("status") in {"locked", "running", "blocked"}:
+            raise ValueError(f"Node {node_id} cannot be closed in status {node.get('status')}")
+        active_children = self._active_child_nodes(snapshot, node_id)
+        if active_children:
+            raise ValueError(f"Node {node_id} has active children and cannot be closed")
+        assert_node_transition(str(node.get("status")), "closed")
 
         updated = copy.deepcopy(snapshot)
         updated_node = self._find_node(updated, node_id)
         updated_node["status"] = "closed"
+        updated["tree_state"]["current_node_id"] = node_id
+        updated["tree_state"]["current_gate_id"] = None
         node_summary = self._register_node_summary(updated, node_id)
+        event_blueprints: list[dict[str, Any]] = [
+            {
+                "type": "NODE_CLOSED",
+                "node_id": node_id,
+                "payload": node_summary,
+            },
+            {
+                "type": "NODE_SUMMARY_PROPAGATED",
+                "node_id": node_id,
+                "payload": {
+                    "summary_id": node_summary["summary_id"],
+                    "parent_id": node_summary.get("parent_id"),
+                },
+            },
+        ]
+        self._unlock_next_sibling(updated, node_id, event_blueprints)
+        self._auto_close_cascade(updated, updated_node.get("parent_id"), event_blueprints)
         self._normalize_or_rebuild_node_naming(updated)
         self._recompute_sibling_contract_snapshots(updated)
 
         committed_snapshot, events = self.storage.commit_snapshot_with_events(
             project_id,
             updated,
-            [
-                {
-                    "type": "NODE_CLOSED",
-                    "node_id": node_id,
-                    "payload": node_summary,
-                },
-                {
-                    "type": "NODE_SUMMARY_PROPAGATED",
-                    "node_id": node_id,
-                    "payload": {
-                        "summary_id": node_summary["summary_id"],
-                        "parent_id": node_summary.get("parent_id"),
-                    },
-                },
-            ],
+            event_blueprints,
             use_atomic_tx=True,
         )
-        return {"node_summary": node_summary, "snapshot": committed_snapshot, "events": events}
+        version_record, version_events, refreshed_snapshot = self._record_version(
+            project_id=project_id,
+            snapshot=committed_snapshot,
+            trigger="close_node",
+            trigger_node_id=node_id,
+        )
+        return {
+            "node_summary": node_summary,
+            "version_id": version_record.get("version_id"),
+            "snapshot": refreshed_snapshot,
+            "events": events + version_events,
+        }
 
     def reset_project(self, project_id: str) -> dict[str, Any]:
         snapshot = self.storage.load_snapshot(project_id)
@@ -1827,11 +2240,18 @@ class Orchestrator:
             ],
             use_atomic_tx=True,
         )
+        version_record, version_events, refreshed_snapshot = self._record_version(
+            project_id=project_id,
+            snapshot=committed_snapshot,
+            trigger="reset_project",
+            trigger_node_id="NODE_ROOT",
+        )
         return {
             "project_id": project_id,
-            "snapshot_version": committed_snapshot["snapshot_version"],
-            "last_audit_seq": committed_snapshot["last_audit_seq"],
-            "events": events,
+            "version_id": version_record.get("version_id"),
+            "snapshot_version": refreshed_snapshot["snapshot_version"],
+            "last_audit_seq": refreshed_snapshot["last_audit_seq"],
+            "events": events + version_events,
         }
 
     def rollback(self, project_id: str, target_gate_id: str) -> dict[str, Any]:
@@ -1874,6 +2294,8 @@ class Orchestrator:
         if any(node.get("status") == "running" for node in updated["tree_state"]["node_registry"]):
             raise ValueError("No node should remain in running status after rollback")
 
+        reconcile_changes = self._reconcile_enable_chain(updated)
+
         self._normalize_or_rebuild_node_naming(updated)
         self._recompute_sibling_contract_snapshots(updated)
         committed_snapshot, events = self.storage.commit_snapshot_with_events(
@@ -1886,15 +2308,108 @@ class Orchestrator:
                     "payload": {
                         "rollback_to_gate": target_gate_id,
                         "checkpoint_snapshot_version": checkpoint_snapshot_version,
+                        "reconcile_changes_count": len(reconcile_changes),
                     },
                 }
             ],
             use_atomic_tx=True,
         )
+        version_record, version_events, refreshed_snapshot = self._record_version(
+            project_id=project_id,
+            snapshot=committed_snapshot,
+            trigger="gate_rollback",
+            trigger_node_id=updated["tree_state"].get("current_node_id"),
+            extra={"gate_id": target_gate_id},
+        )
         inc("rollback_total")
         return {
             "target_gate_id": target_gate_id,
-            "snapshot_version": committed_snapshot["snapshot_version"],
-            "last_audit_seq": committed_snapshot["last_audit_seq"],
-            "events": events,
+            "version_id": version_record.get("version_id"),
+            "snapshot_version": refreshed_snapshot["snapshot_version"],
+            "last_audit_seq": refreshed_snapshot["last_audit_seq"],
+            "reconcile_changes_count": len(reconcile_changes),
+            "events": events + version_events,
+        }
+
+    def list_versions(self, project_id: str) -> dict[str, Any]:
+        return self.storage.list_versions(project_id)
+
+    def get_version_snapshot(self, project_id: str, version_id: str) -> dict[str, Any]:
+        return self.storage.load_version_snapshot(project_id, version_id)
+
+    def restore_version(self, project_id: str, version_id: str) -> dict[str, Any]:
+        current_snapshot = self.storage.load_snapshot(project_id)
+        if any(
+            str(node.get("status")) == "running"
+            for node in current_snapshot.get("tree_state", {}).get("node_registry", [])
+            if isinstance(node, dict)
+        ):
+            raise ValueError("Cannot restore version while a node is running")
+
+        version_index = self.storage.list_versions(project_id)
+        active_version_id = str(version_index.get("active_version_id") or "")
+        if version_id == active_version_id:
+            return {
+                "restored_from_version_id": version_id,
+                "new_active_version_id": active_version_id,
+                "parent_version_id": active_version_id,
+                "snapshot_version": current_snapshot.get("snapshot_version"),
+                "reconcile_changes_count": 0,
+                "events": [],
+                "snapshot": current_snapshot,
+            }
+
+        restored_snapshot = self.storage.load_version_snapshot(project_id, version_id)
+        updated = copy.deepcopy(restored_snapshot)
+        reconcile_changes = self._reconcile_enable_chain(updated)
+        self._normalize_or_rebuild_node_naming(updated)
+        self._recompute_sibling_contract_snapshots(updated)
+
+        committed_snapshot, committed_events = self.storage.commit_snapshot_with_events(
+            project_id,
+            updated,
+            [
+                {
+                    "type": "DELTA_APPLIED",
+                    "actor": "user",
+                    "payload": {
+                        "restore_version_id": version_id,
+                        "reconcile_changes_count": len(reconcile_changes),
+                    },
+                }
+            ],
+            use_atomic_tx=True,
+        )
+        version_record, version_events, _ = self._record_version(
+            project_id=project_id,
+            snapshot=committed_snapshot,
+            trigger="rollback_restore",
+            trigger_node_id=updated.get("tree_state", {}).get("current_node_id"),
+            parent_version_id=version_id,
+            extra={"source_version_id": version_id},
+        )
+        restored_events = self.storage.append_raw_marker_events(
+            project_id,
+            [
+                {
+                    "type": "VERSION_RESTORED",
+                    "node_id": updated.get("tree_state", {}).get("current_node_id"),
+                    "payload": {
+                        "restored_from_version_id": version_id,
+                        "new_active_version_id": version_record.get("version_id"),
+                        "reconcile_applied": True,
+                        "reconcile_changes": reconcile_changes,
+                    },
+                }
+            ],
+        )
+        refreshed_snapshot = self.storage.load_snapshot(project_id)
+        return {
+            "restored_from_version_id": version_id,
+            "new_active_version_id": version_record.get("version_id"),
+            "parent_version_id": version_id,
+            "snapshot_version": refreshed_snapshot.get("snapshot_version"),
+            "reconcile_changes_count": len(reconcile_changes),
+            "events": committed_events + version_events + restored_events,
+            "snapshot": refreshed_snapshot,
         }

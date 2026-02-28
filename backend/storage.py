@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import copy
 from pathlib import Path
 from typing import Any
 
@@ -98,6 +99,15 @@ class Storage:
 
     def _archive_path(self, project_id: str) -> Path:
         return self.project_root(project_id) / "gate_runs_archive.ndjson"
+
+    def _versions_dir(self, project_id: str) -> Path:
+        return self.project_root(project_id) / "versions"
+
+    def _version_index_path(self, project_id: str) -> Path:
+        return self._versions_dir(project_id) / "version_index.json"
+
+    def _version_snapshot_path(self, project_id: str, version_id: str) -> Path:
+        return self._versions_dir(project_id) / f"{version_id}.json"
 
     def _atomic_write_json(self, path: Path, payload: dict[str, Any]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -259,6 +269,7 @@ class Storage:
         self._tx_dir(project_id).mkdir(parents=True, exist_ok=True)
         self._checkpoint_state_dir(project_id).mkdir(parents=True, exist_ok=True)
         self._runtime_checkpoint_dir(project_id).mkdir(parents=True, exist_ok=True)
+        self._versions_dir(project_id).mkdir(parents=True, exist_ok=True)
         for relative in [
             "audit.ndjson",
             "decisions.ndjson",
@@ -367,6 +378,7 @@ class Storage:
             "schema_version": CURRENT_SCHEMA_VERSION,
         }
         self._atomic_write_json(self._meta_path(project_id), meta)
+        self.ensure_version_repository(project_id, snapshot=snapshot)
         return project_id
 
     def list_projects(self) -> list[dict[str, Any]]:
@@ -593,6 +605,134 @@ class Storage:
             self._atomic_write_json(state_path, snapshot_to_write)
 
         return snapshot_to_write, committed_events
+
+    def _default_version_index(self) -> dict[str, Any]:
+        return {
+            "active_version_id": None,
+            "versions": [],
+        }
+
+    def _next_version_id(self, index: dict[str, Any]) -> str:
+        max_value = -1
+        for item in index.get("versions", []):
+            if not isinstance(item, dict):
+                continue
+            value = str(item.get("version_id", ""))
+            if not value.startswith("v_"):
+                continue
+            try:
+                parsed = int(value[2:])
+            except Exception:
+                continue
+            max_value = max(max_value, parsed)
+        return f"v_{max_value + 1}"
+
+    def ensure_version_repository(
+        self,
+        project_id: str,
+        snapshot: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        self._ensure_project_files(project_id)
+        index_path = self._version_index_path(project_id)
+        if index_path.exists():
+            index = self._read_json(index_path)
+            if isinstance(index.get("versions"), list):
+                return index
+            fallback_index = self._default_version_index()
+            self._atomic_write_json(index_path, fallback_index)
+            return fallback_index
+
+        if snapshot is None:
+            snapshot = self.load_snapshot(project_id)
+        else:
+            snapshot = self._normalize_snapshot(copy.deepcopy(snapshot))
+
+        initial_record = {
+            "version_id": "v_0",
+            "parent_version_id": None,
+            "snapshot_version": int(snapshot.get("snapshot_version", 0)),
+            "trigger": "project_created",
+            "trigger_node_id": "NODE_ROOT",
+            "label": "Project initialized",
+            "created_at": utc_now(),
+            "is_active": True,
+        }
+        index = {
+            "active_version_id": "v_0",
+            "versions": [initial_record],
+        }
+        self._atomic_write_json(self._version_snapshot_path(project_id, "v_0"), snapshot)
+        self._atomic_write_json(index_path, index)
+        return index
+
+    def save_version(
+        self,
+        project_id: str,
+        snapshot: dict[str, Any],
+        trigger: str,
+        trigger_node_id: str | None = None,
+        parent_version_id: str | None = None,
+        label: str | None = None,
+    ) -> dict[str, Any]:
+        index = self.ensure_version_repository(project_id)
+        version_id = self._next_version_id(index)
+        versions = index.get("versions", [])
+        if not isinstance(versions, list):
+            versions = []
+            index["versions"] = versions
+
+        effective_parent = parent_version_id
+        if effective_parent is None:
+            effective_parent = index.get("active_version_id")
+
+        for item in versions:
+            if isinstance(item, dict):
+                item["is_active"] = False
+        record = {
+            "version_id": version_id,
+            "parent_version_id": effective_parent,
+            "snapshot_version": int(snapshot.get("snapshot_version", 0)),
+            "trigger": str(trigger),
+            "trigger_node_id": trigger_node_id,
+            "label": (label or "State updated").strip() or "State updated",
+            "created_at": utc_now(),
+            "is_active": True,
+        }
+        versions.append(record)
+        index["active_version_id"] = version_id
+
+        normalized_snapshot = self._normalize_snapshot(copy.deepcopy(snapshot))
+        self._atomic_write_json(
+            self._version_snapshot_path(project_id, version_id),
+            normalized_snapshot,
+        )
+        self._atomic_write_json(self._version_index_path(project_id), index)
+        return record
+
+    def list_versions(self, project_id: str) -> dict[str, Any]:
+        index = self.ensure_version_repository(project_id)
+        versions = index.get("versions", [])
+        if not isinstance(versions, list):
+            versions = []
+        return {
+            "active_version_id": index.get("active_version_id"),
+            "versions": versions,
+        }
+
+    def load_version_snapshot(self, project_id: str, version_id: str) -> dict[str, Any]:
+        index = self.ensure_version_repository(project_id)
+        versions = index.get("versions", [])
+        known_ids = {
+            item.get("version_id")
+            for item in versions
+            if isinstance(item, dict) and isinstance(item.get("version_id"), str)
+        }
+        if version_id not in known_ids:
+            raise ValueError(f"Version {version_id} not found")
+        path = self._version_snapshot_path(project_id, version_id)
+        if not path.exists():
+            raise ValueError(f"Version snapshot {version_id} is missing")
+        return self._normalize_snapshot(self._read_json(path))
 
     def create_gate_checkpoint(self, project_id: str, gate_id: str, snapshot_version: int) -> Path:
         checkpoint_path = self._checkpoint_state_dir(project_id) / (

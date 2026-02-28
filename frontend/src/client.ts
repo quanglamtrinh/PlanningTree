@@ -1,4 +1,4 @@
-import type { ProjectSummary, Snapshot, SplitWarning } from "./contracts";
+import type { ProjectSummary, Snapshot, SplitWarning, VersionIndex } from "./contracts";
 
 const API_BASE = (import.meta.env.VITE_API_BASE ?? "http://localhost:8000") as string;
 
@@ -115,7 +115,8 @@ export const api = {
     projectId: string,
     nodeId: string,
     mode: "walking_skeleton" | "slice",
-    promptOverride?: string
+    promptOverride?: string,
+    confirmed = false
   ): Promise<{
     created_node_ids: string[];
     superseded_node_ids: string[];
@@ -127,6 +128,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({
         mode,
+        confirmed,
         ...(promptOverride ? { prompt_override: promptOverride } : {})
       })
     });
@@ -162,6 +164,27 @@ export const api = {
   },
   resetProject(projectId: string): Promise<Record<string, unknown>> {
     return jsonFetch(`/v1/projects/${projectId}/actions/reset`, {
+      method: "POST",
+      body: JSON.stringify({})
+    });
+  },
+  listVersions(projectId: string): Promise<VersionIndex> {
+    return jsonFetch(`/v1/projects/${projectId}/versions`);
+  },
+  getVersionSnapshot(projectId: string, versionId: string): Promise<Snapshot> {
+    return jsonFetch(`/v1/projects/${projectId}/versions/${versionId}/snapshot`);
+  },
+  restoreVersion(
+    projectId: string,
+    versionId: string
+  ): Promise<{
+    restored_from_version_id: string;
+    new_active_version_id: string;
+    parent_version_id: string;
+    snapshot_version: number;
+    reconcile_changes_count: number;
+  }> {
+    return jsonFetch(`/v1/projects/${projectId}/versions/${versionId}/restore`, {
       method: "POST",
       body: JSON.stringify({})
     });

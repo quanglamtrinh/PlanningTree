@@ -18,6 +18,7 @@ Creation-first compatibility notes (Phase A):
   - `split_metadata` <- `null`
   - `hierarchical_number` <- `""`
   - `short_title` <- `""` (root normalized to `"Root"`)
+  - `status` values without `locked` remain valid; sequential lock normalization runs during restore paths.
 - Missing persistent fields are backfilled:
   - `root_prompt` <- `original_intent`
   - `root_context` <- `{}`
@@ -33,3 +34,10 @@ Node naming compatibility:
   - `hierarchical_number`
   - `short_title`
 - `display_name` and `full_path` are computed on read/render and are not persisted.
+
+Version history compatibility:
+- No schema bump required for existing projects.
+- Version repository is lazily initialized on first version access:
+  - creates `versions/version_index.json`
+  - seeds `v_0` from current snapshot
+- Existing projects continue to run without one-shot migration.

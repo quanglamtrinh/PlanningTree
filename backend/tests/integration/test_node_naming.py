@@ -81,10 +81,13 @@ class NodeNamingIntegrationTests(unittest.TestCase):
         snapshot = client.get(f"/v1/projects/{project_id}/snapshot").json()
         created = set(split.json()["created_node_ids"])
         created_nodes = [n for n in snapshot["tree_state"]["node_registry"] if n["id"] in created]
-        epic = next(node for node in created_nodes if node.get("type") == "epic")
+        epics = [node for node in created_nodes if node.get("type") == "epic"]
         phases = [node for node in created_nodes if node.get("type") == "phase"]
-        self.assertEqual(epic.get("hierarchical_number"), "1")
-        self.assertEqual({node.get("hierarchical_number") for node in phases}, {"1.A", "1.B", "1.C"})
+        self.assertEqual({epic.get("hierarchical_number") for epic in epics}, {"1", "2"})
+        self.assertEqual(
+            {node.get("hierarchical_number") for node in phases},
+            {"1.A", "1.B", "1.C", "2.A", "2.B", "2.C"},
+        )
 
     def test_nested_slice_and_resplit_keep_numbering_scheme(self) -> None:
         client, project_id, app = self._setup_client()
@@ -122,7 +125,7 @@ class NodeNamingIntegrationTests(unittest.TestCase):
 
         resplit = client.post(
             f"/v1/projects/{project_id}/nodes/{target['id']}/split",
-            json={"mode": "slice"},
+            json={"mode": "slice", "confirmed": True},
         )
         self.assertEqual(resplit.status_code, 200)
         after = client.get(f"/v1/projects/{project_id}/snapshot").json()

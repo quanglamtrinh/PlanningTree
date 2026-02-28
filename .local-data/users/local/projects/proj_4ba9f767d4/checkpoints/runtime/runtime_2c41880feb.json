@@ -1,0 +1,8 @@
+{
+  "checkpoint_id": "runtime_2c41880feb",
+  "created_at": "2026-02-28T09:43:46.286438+00:00",
+  "payload": {
+    "action": "reset_project:done",
+    "payload": {}
+  }
+}

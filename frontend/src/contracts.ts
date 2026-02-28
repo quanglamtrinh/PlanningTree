@@ -8,6 +8,15 @@ export type ProjectSummary = {
   current_gate_id: string | null;
 };
 
+export type NodeStatus =
+  | "locked"
+  | "draft"
+  | "planned"
+  | "running"
+  | "blocked"
+  | "needs_replan"
+  | "closed";
+
 export type GatePlan = {
   gate_id: string;
   title: string;
@@ -25,7 +34,7 @@ export type GoalParse = {
 export type NodeRecord = {
   id: string;
   type: string;
-  status: string;
+  status: NodeStatus | string;
   parent_id: string | null;
   children_ids: string[];
   transition_type: "DEEPEN" | "NEW_SCOPE";
@@ -41,6 +50,22 @@ export type NodeRecord = {
   split_metadata?: Record<string, unknown> | null;
   hierarchical_number?: string;
   short_title?: string;
+};
+
+export type VersionRecord = {
+  version_id: string;
+  parent_version_id: string | null;
+  snapshot_version: number;
+  trigger: string;
+  trigger_node_id?: string | null;
+  label: string;
+  created_at: string;
+  is_active: boolean;
+};
+
+export type VersionIndex = {
+  active_version_id: string | null;
+  versions: VersionRecord[];
 };
 
 export type SplitWarning = {

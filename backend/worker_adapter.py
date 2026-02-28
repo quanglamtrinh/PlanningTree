@@ -298,22 +298,41 @@ class WorkerAdapter:
                 "epics": [
                     {
                         "epic_id": "WS-01",
-                        "title": "Primary end-to-end journey",
-                        "prompt": f"Prove the end-to-end journey for: {prompt[:180]}",
-                    }
+                        "title": "Core end-to-end journey",
+                        "prompt": f"Prove core end-to-end journey for: {prompt[:180]}",
+                    },
+                    {
+                        "epic_id": "WS-02",
+                        "title": "Extended journey",
+                        "prompt": f"Prove secondary journey and edge interaction for: {prompt[:180]}",
+                    },
                 ],
                 "phases_per_epic": {
                     "WS-01": {
                         "A": {
-                            "prompt": f"Build fake/stub end-to-end flow for: {prompt[:180]}",
+                            "prompt": f"Build fake/stub core end-to-end flow for: {prompt[:180]}",
                             "definition_of_done": "UI state + contract + test (stub) are present.",
                         },
                         "B": {
-                            "prompt": f"Replace stubs with real wiring for: {prompt[:180]}",
+                            "prompt": f"Replace core stubs with real wiring for: {prompt[:180]}",
                             "definition_of_done": "Real dependencies are connected and validated.",
                         },
                         "C": {
-                            "prompt": f"Harden reliability and observability for: {prompt[:180]}",
+                            "prompt": f"Harden core reliability and observability for: {prompt[:180]}",
+                            "definition_of_done": "Error paths and stability checks pass.",
+                        },
+                    },
+                    "WS-02": {
+                        "A": {
+                            "prompt": f"Build fake/stub extended flow for: {prompt[:180]}",
+                            "definition_of_done": "Extended flow is wired with stubs and testable.",
+                        },
+                        "B": {
+                            "prompt": f"Connect extended flow to real integrations for: {prompt[:180]}",
+                            "definition_of_done": "Extended dependencies are connected.",
+                        },
+                        "C": {
+                            "prompt": f"Harden extended flow reliability for: {prompt[:180]}",
                             "definition_of_done": "Error paths and stability checks pass.",
                         },
                     }

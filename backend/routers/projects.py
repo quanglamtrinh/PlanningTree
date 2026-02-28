@@ -14,6 +14,16 @@ def _runner(request: Request):
     return request.app.state.runner
 
 
+def _conflict_detail(exc: ConflictError) -> dict[str, Any]:
+    return {
+        "reason": exc.reason,
+        "blocking_action": exc.blocking_action,
+        "blocking_node_id": exc.blocking_node_id,
+        "retry_hint": exc.retry_hint,
+        "running_gate_id": exc.running_gate_id,
+    }
+
+
 @router.post("/projects")
 def create_project(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
     try:
@@ -60,6 +70,8 @@ def create_node(project_id: str, request: Request, payload: dict[str, Any]) -> d
             planning_mode=payload.get("planning_mode", "finish"),
         )
         return result.payload
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=_conflict_detail(exc)) from exc
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -74,6 +86,8 @@ def update_node(project_id: str, node_id: str, request: Request, payload: dict[s
     try:
         result = _runner(request).update_node(project_id, node_id, prompt)
         return result.payload
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=_conflict_detail(exc)) from exc
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -88,19 +102,25 @@ def split_node(project_id: str, node_id: str, request: Request, payload: dict[st
     prompt_override = payload.get("prompt_override")
     if prompt_override is not None and not isinstance(prompt_override, str):
         raise HTTPException(status_code=400, detail="prompt_override must be a string")
+    confirmed = payload.get("confirmed", False)
+    if not isinstance(confirmed, bool):
+        raise HTTPException(status_code=400, detail="confirmed must be boolean")
     try:
         result = _runner(request).split_node(
             project_id=project_id,
             node_id=node_id,
             mode=mode,
             prompt_override=prompt_override,
+            confirmed=confirmed,
         )
         return result.payload
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=_conflict_detail(exc)) from exc
     except SplitConflictError as exc:
         raise HTTPException(
             status_code=409,
             detail={
-                "reason": "resplit_blocked_running_or_closed",
+                "reason": "resplit_blocked_running_descendant",
                 "blocking_child_ids": exc.blocking_child_ids,
             },
         ) from exc
@@ -115,6 +135,8 @@ def plan_gates(project_id: str, node_id: str, request: Request) -> dict[str, Any
     try:
         result = _runner(request).plan_gates(project_id, node_id)
         return result.payload
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=_conflict_detail(exc)) from exc
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -140,10 +162,7 @@ def run_gate(
         )
         return result.payload
     except ConflictError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail={"running_gate_id": exc.running_gate_id, "reason": exc.reason},
-        ) from exc
+        raise HTTPException(status_code=409, detail=_conflict_detail(exc)) from exc
     except EnvelopeValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except NotFoundError as exc:
@@ -156,8 +175,12 @@ def run_gate(
 def close_node(project_id: str, node_id: str, request: Request) -> dict[str, Any]:
     try:
         return _runner(request).close_node(project_id, node_id).payload
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=_conflict_detail(exc)) from exc
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/projects/{project_id}/actions/rollback")
@@ -167,6 +190,8 @@ def rollback(project_id: str, request: Request, payload: dict[str, Any]) -> dict
         raise HTTPException(status_code=400, detail="target_gate_id is required")
     try:
         return _runner(request).rollback(project_id, gate_id).payload
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=_conflict_detail(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -175,7 +200,35 @@ def rollback(project_id: str, request: Request, payload: dict[str, Any]) -> dict
 def reset_project(project_id: str, request: Request) -> dict[str, Any]:
     try:
         return _runner(request).reset_project(project_id).payload
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=_conflict_detail(exc)) from exc
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/versions")
+def list_versions(project_id: str, request: Request) -> dict[str, Any]:
+    try:
+        return _runner(request).list_versions(project_id).payload
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/versions/{version_id}/snapshot")
+def get_version_snapshot(project_id: str, version_id: str, request: Request) -> dict[str, Any]:
+    try:
+        return _runner(request).get_version_snapshot(project_id, version_id).payload
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/versions/{version_id}/restore")
+def restore_version(project_id: str, version_id: str, request: Request) -> dict[str, Any]:
+    try:
+        return _runner(request).restore_version(project_id, version_id).payload
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=_conflict_detail(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

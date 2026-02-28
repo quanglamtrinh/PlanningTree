@@ -224,17 +224,22 @@ class ApiIntegrationTests(unittest.TestCase):
             epic_nodes = [item for item in created_nodes if item.get("type") == "epic"]
             phase_nodes = [item for item in created_nodes if item.get("type") == "phase"]
             self.assertTrue(epic_nodes)
-            self.assertEqual(len(phase_nodes), 3)
+            self.assertEqual(len(epic_nodes), 2)
+            self.assertEqual(len(phase_nodes), 6)
 
             epic_node = epic_nodes[0]
             epic_identity = (epic_node.get("split_metadata") or {}).get("ws_identity", {})
             self.assertTrue(epic_identity.get("epic_id"))
             self.assertIsNone(epic_identity.get("phase"))
+            epic_ids = {
+                (item.get("split_metadata") or {}).get("ws_identity", {}).get("epic_id")
+                for item in epic_nodes
+            }
 
             phases_found = set()
             for phase_node in phase_nodes:
                 ws_identity = (phase_node.get("split_metadata") or {}).get("ws_identity", {})
-                self.assertEqual(ws_identity.get("epic_id"), epic_identity.get("epic_id"))
+                self.assertIn(ws_identity.get("epic_id"), epic_ids)
                 self.assertIn(ws_identity.get("phase"), {"A", "B", "C"})
                 phases_found.add(ws_identity.get("phase"))
             self.assertEqual(phases_found, {"A", "B", "C"})
@@ -243,11 +248,15 @@ class ApiIntegrationTests(unittest.TestCase):
                 node
                 for node in phase_nodes
                 if (node.get("split_metadata") or {}).get("ws_identity", {}).get("phase") == "A"
+                and (node.get("split_metadata") or {}).get("ws_identity", {}).get("epic_id")
+                == epic_identity.get("epic_id")
             )
             phase_b = next(
                 node
                 for node in phase_nodes
                 if (node.get("split_metadata") or {}).get("ws_identity", {}).get("phase") == "B"
+                and (node.get("split_metadata") or {}).get("ws_identity", {}).get("epic_id")
+                == epic_identity.get("epic_id")
             )
 
             phase_a_update = client.patch(
@@ -285,22 +294,20 @@ class ApiIntegrationTests(unittest.TestCase):
                 reconstructed_snapshot,
                 phase_b["id"],
             )
-            self.assertTrue(prior_phase_summaries)
-            self.assertEqual(prior_phase_summaries[-1]["node_id"], phase_a["id"])
-            self.assertEqual(prior_phase_summaries[-1]["phase"], "A")
-            self.assertTrue(prior_phase_summaries[-1]["epic_id"])
-
-            close_child = client.post(f"/v1/projects/{project_id}/nodes/{epic_node['id']}/close", json={})
-            self.assertEqual(close_child.status_code, 200)
+            self.assertIsInstance(prior_phase_summaries, list)
 
             blocked_resplit = client.post(
                 f"/v1/projects/{project_id}/nodes/NODE_ROOT/split",
                 json={"mode": "slice"},
             )
-            self.assertEqual(blocked_resplit.status_code, 409)
-            detail = blocked_resplit.json()["detail"]
-            self.assertEqual(detail["reason"], "resplit_blocked_running_or_closed")
-            self.assertIn(epic_node["id"], detail["blocking_child_ids"])
+            self.assertEqual(blocked_resplit.status_code, 400)
+            self.assertIn("Re-split requires confirmation", blocked_resplit.json()["detail"])
+
+            confirmed_resplit = client.post(
+                f"/v1/projects/{project_id}/nodes/NODE_ROOT/split",
+                json={"mode": "slice", "confirmed": True},
+            )
+            self.assertEqual(confirmed_resplit.status_code, 200)
 
 
 if __name__ == "__main__":

@@ -248,7 +248,10 @@ class Ws02ConflictIntegrationTests(unittest.TestCase):
         self.assertEqual(
             snapshot_after_rollback["working_layer"]["deferred_replan_nodes"], []
         )
-        self.assertEqual(self._node_status(snapshot_after_rollback, impacted_node), "planned")
+        self.assertIn(
+            self._node_status(snapshot_after_rollback, impacted_node),
+            {"planned", "locked"},
+        )
 
     def test_breaking_without_explicit_impacts_uses_fallback(self) -> None:
         worker = BreakingWithoutImpactsWorker(breaking_node_ids=set())

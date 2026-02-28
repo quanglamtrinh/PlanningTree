@@ -1,0 +1,10 @@
+{
+  "checkpoint_id": "runtime_9a4d1dde87",
+  "created_at": "2026-02-28T09:45:26.784252+00:00",
+  "payload": {
+    "action": "close_node:start",
+    "payload": {
+      "node_id": "NODE_558a2e4533"
+    }
+  }
+}
