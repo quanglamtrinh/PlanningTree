@@ -1,0 +1,10 @@
+{
+  "checkpoint_id": "runtime_43d770453b",
+  "created_at": "2026-02-27T07:54:49.924591+00:00",
+  "payload": {
+    "action": "rollback:start",
+    "payload": {
+      "target_gate_id": "GATE_01"
+    }
+  }
+}

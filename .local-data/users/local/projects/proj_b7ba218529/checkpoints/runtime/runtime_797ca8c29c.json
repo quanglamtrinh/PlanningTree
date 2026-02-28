@@ -1,0 +1,10 @@
+{
+  "checkpoint_id": "runtime_797ca8c29c",
+  "created_at": "2026-02-27T18:36:21.504621+00:00",
+  "payload": {
+    "action": "plan_gates:done",
+    "payload": {
+      "node_id": "NODE_9d8b3e195c"
+    }
+  }
+}

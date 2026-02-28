@@ -1,0 +1,161 @@
+{
+  "schema_version": "1",
+  "snapshot_version": 11,
+  "last_audit_seq": 21,
+  "project": {
+    "id": "proj_b7ba218529",
+    "name": "WS v1 Demo",
+    "workspace_root": "C:\\Users\\Thong\\PlanningTree\\PlanningTreeCodex",
+    "created_at": "2026-02-27T07:38:28.866871+00:00",
+    "why": "Prove WS v1 flow"
+  },
+  "persistent_layer": {
+    "original_intent": "Create task -> plan -> run 1 gate",
+    "master_contract": {
+      "version": "v0",
+      "details": "No contract changes from deterministic stub"
+    },
+    "decisions": [],
+    "adrs": [],
+    "open_questions": []
+  },
+  "working_layer": {
+    "recent_facts": [
+      {
+        "seed": "ae99152dbfe3c78f"
+      }
+    ],
+    "active_assumptions": [],
+    "current_scope_fence": {
+      "allowed_paths": [
+        "C:\\Users\\Thong\\PlanningTree\\PlanningTreeCodex"
+      ],
+      "forbidden_paths": []
+    },
+    "sibling_contract_snapshots": []
+  },
+  "tree_state": {
+    "node_registry": [
+      {
+        "id": "NODE_ROOT",
+        "type": "task",
+        "status": "planned",
+        "parent_id": null,
+        "children_ids": [
+          "NODE_dc4664bcc7"
+        ],
+        "transition_type": "DEEPEN",
+        "planning_mode": "finish",
+        "depth": 0,
+        "goal_parse": {
+          "what": "Create task -> plan -> run 1 gate",
+          "why": "Prove WS v1 flow"
+        },
+        "references": [],
+        "gate_plan": [
+          {
+            "gate_id": "GATE_01",
+            "title": "Create task -> plan -> run 1 gate",
+            "status": "planned"
+          }
+        ]
+      },
+      {
+        "id": "NODE_dc4664bcc7",
+        "type": "task",
+        "status": "draft",
+        "parent_id": "NODE_ROOT",
+        "children_ids": [
+          "NODE_97a42b6ba6"
+        ],
+        "transition_type": "DEEPEN",
+        "planning_mode": "finish",
+        "depth": 1,
+        "goal_parse": {
+          "what": "Implement current task slice",
+          "why": "WS v1 execution"
+        },
+        "references": [],
+        "gate_plan": []
+      },
+      {
+        "id": "NODE_97a42b6ba6",
+        "type": "task",
+        "status": "planned",
+        "parent_id": "NODE_dc4664bcc7",
+        "children_ids": [
+          "NODE_7a6e73dda2"
+        ],
+        "transition_type": "DEEPEN",
+        "planning_mode": "finish",
+        "depth": 2,
+        "goal_parse": {
+          "what": "Implement current task slice",
+          "why": "WS v1 execution"
+        },
+        "references": [],
+        "gate_plan": [
+          {
+            "gate_id": "GATE_01",
+            "title": "Implement current task slice",
+            "status": "planned"
+          }
+        ]
+      },
+      {
+        "id": "NODE_7a6e73dda2",
+        "type": "task",
+        "status": "draft",
+        "parent_id": "NODE_97a42b6ba6",
+        "children_ids": [
+          "NODE_00bf74db16"
+        ],
+        "transition_type": "DEEPEN",
+        "planning_mode": "finish",
+        "depth": 3,
+        "goal_parse": {
+          "what": "Implement current task slice",
+          "why": "WS v1 execution"
+        },
+        "references": [],
+        "gate_plan": []
+      },
+      {
+        "id": "NODE_00bf74db16",
+        "type": "task",
+        "status": "planned",
+        "parent_id": "NODE_7a6e73dda2",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": "finish",
+        "depth": 4,
+        "goal_parse": {
+          "what": "Implement current task slice",
+          "why": "WS v1 execution"
+        },
+        "references": [],
+        "gate_plan": [
+          {
+            "gate_id": "GATE_01",
+            "title": "Implement current task slice",
+            "status": "planned"
+          }
+        ]
+      }
+    ],
+    "current_node_id": "NODE_00bf74db16",
+    "current_gate_id": null
+  },
+  "gate_runs": [
+    {
+      "run_id": "run_ffd874c737",
+      "idempotency_key": "idem-1772177935607-ef1d7c81648698",
+      "node_id": "NODE_ROOT",
+      "gate_id": "GATE_01",
+      "status": "PASS",
+      "created_at": "2026-02-27T07:38:55.937413+00:00",
+      "updated_at": "2026-02-27T07:38:55.937424+00:00"
+    }
+  ],
+  "updated_at": "2026-02-27T07:54:45.713740+00:00"
+}

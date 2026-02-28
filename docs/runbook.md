@@ -1,0 +1,53 @@
+# Runbook
+
+## Backend
+
+1. Create venv and install deps:
+   - `python -m venv .venv`
+   - `.venv\Scripts\Activate.ps1`
+   - `pip install -r backend/requirements.txt`
+2. Start API:
+   - `uvicorn backend.main:app --reload --port 8000`
+
+## Frontend
+
+1. `cd frontend`
+2. `npm install`
+3. `npm run dev`
+
+## One-command local dev (cross-platform)
+
+- `python scripts/dev.py`
+
+## Environment variables
+
+- `PLANNINGTREE_DATA_ROOT` (optional)
+- `PLANNINGTREE_WORKER_MODE` = `real_codex_cli` or `deterministic_stub`
+- `PLANNINGTREE_PLAN_SOURCE` = `deterministic` or `real` (default: `deterministic`)
+- `PLANNINGTREE_PLAN_TIMEOUT_SEC` (default: `60`)
+- `PLANNINGTREE_SPLIT_SOURCE` = `real` or `deterministic` (default: `real`)
+- `PLANNINGTREE_SPLIT_TIMEOUT_SEC` (default: `60`)
+- `PLANNINGTREE_NODE_TITLE_SOURCE` = `real` or `deterministic` (default: `real`)
+- `PLANNINGTREE_NODE_TITLE_TIMEOUT_SEC` (default: `20`)
+- `PLANNINGTREE_CODEX_CMD` (default: `codex`)
+- `PLANNINGTREE_INTERPRETER_MODE` = `stub` or `full`
+
+## Debug tips
+
+- To inspect Walking Skeleton lineage metadata, open project `state.json` and check:
+  - `tree_state.node_registry[*].split_metadata.ws_identity`
+  - expected shape: `{ "epic_id": "...", "phase": "A|B|C|null" }`
+- To inspect node naming metadata:
+  - `tree_state.node_registry[*].hierarchical_number`
+  - `tree_state.node_registry[*].short_title`
+  - `display_name` and `full_path` are computed in UI/backend helpers and not stored.
+
+## Tests
+
+- Backend tests:
+  - `python -m unittest discover -s backend/tests -p "test_*.py"`
+- Frontend unit tests:
+  - `npm --prefix frontend run test:unit`
+- Frontend E2E tests:
+  - `npx --prefix frontend playwright install` (one-time browser install)
+  - `python scripts/test_e2e.py`

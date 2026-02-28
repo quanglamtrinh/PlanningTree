@@ -1,0 +1,13 @@
+{
+  "checkpoint_id": "runtime_993c71d31b",
+  "created_at": "2026-02-27T20:14:55.819239+00:00",
+  "payload": {
+    "action": "run_gate:done",
+    "payload": {
+      "node_id": "NODE_dd47b7e025",
+      "gate_id": "GATE_01",
+      "run_id": "run_5d008febf5",
+      "gate_status": "PASS"
+    }
+  }
+}

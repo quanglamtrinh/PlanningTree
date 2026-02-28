@@ -1,0 +1,690 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+from pathlib import Path
+from typing import Any
+
+from .migrations import MigrationError, NewerSchemaVersionError, migrate_snapshot
+from .models import CURRENT_SCHEMA_VERSION, new_id, resolve_abs_path, utc_now
+from .observability import get_logger, inc
+
+
+def _default_data_root() -> Path:
+    if os.name == "nt":
+        app_data = os.environ.get("APPDATA")
+        if app_data:
+            return Path(app_data) / "PlanningTree"
+        return Path.home() / "AppData" / "Roaming" / "PlanningTree"
+    return Path.home() / ".local" / "share" / "PlanningTree"
+
+
+class Storage:
+    def __init__(self, data_root: str | None = None) -> None:
+        self.data_root = Path(data_root) if data_root else _default_data_root()
+        self.projects_root = self.data_root / "users" / "local" / "projects"
+        self.projects_root.mkdir(parents=True, exist_ok=True)
+        self.logger = get_logger("planningtree.storage")
+
+    def project_root(self, project_id: str) -> Path:
+        return self.projects_root / project_id
+
+    def build_gate_artifact_target(
+        self,
+        project_id: str,
+        node_id: str,
+        gate_id: str,
+        attempt_no: int,
+        filename: str,
+    ) -> dict[str, Any]:
+        artifact_path = (
+            self.project_root(project_id)
+            / "artifacts"
+            / str(node_id)
+            / str(gate_id)
+            / f"attempt_{attempt_no}"
+            / str(filename)
+        )
+        artifact_id = re.sub(r"[^a-zA-Z0-9]+", "_", str(filename)).strip("_").lower()
+        if not artifact_id:
+            artifact_id = "artifact"
+        return {
+            "artifact_id": artifact_id,
+            "path": str(artifact_path.resolve()),
+            "required": True,
+        }
+
+    def ensure_supported_schema_versions(self) -> None:
+        current_version = int(CURRENT_SCHEMA_VERSION)
+        for item in sorted(self.projects_root.glob("*")):
+            if not item.is_dir():
+                continue
+            state_path = item / "state.json"
+            if not state_path.exists():
+                continue
+            snapshot = self._read_json(state_path)
+            schema_version = str(snapshot.get("schema_version", CURRENT_SCHEMA_VERSION))
+            try:
+                schema_int = int(schema_version)
+            except Exception as exc:
+                raise RuntimeError(
+                    f"Schema version {schema_version} for project {item.name} is invalid"
+                ) from exc
+            if schema_int > current_version:
+                raise RuntimeError(
+                    f"Schema version {schema_version} is newer than supported "
+                    f"{CURRENT_SCHEMA_VERSION}. Upgrade application."
+                )
+
+    def _state_path(self, project_id: str) -> Path:
+        return self.project_root(project_id) / "state.json"
+
+    def _audit_path(self, project_id: str) -> Path:
+        return self.project_root(project_id) / "audit.ndjson"
+
+    def _meta_path(self, project_id: str) -> Path:
+        return self.project_root(project_id) / "meta.json"
+
+    def _tx_dir(self, project_id: str) -> Path:
+        return self.project_root(project_id) / "tx"
+
+    def _checkpoint_state_dir(self, project_id: str) -> Path:
+        return self.project_root(project_id) / "checkpoints" / "state"
+
+    def _runtime_checkpoint_dir(self, project_id: str) -> Path:
+        return self.project_root(project_id) / "checkpoints" / "runtime"
+
+    def _archive_path(self, project_id: str) -> Path:
+        return self.project_root(project_id) / "gate_runs_archive.ndjson"
+
+    def _atomic_write_json(self, path: Path, payload: dict[str, Any]) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp_path = path.with_suffix(path.suffix + ".tmp")
+        with temp_path.open("w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=True, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_path, path)
+
+    def _append_ndjson(self, path: Path, rows: list[dict[str, Any]]) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            for row in rows:
+                handle.write(json.dumps(row, ensure_ascii=True) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+
+    def _read_json(self, path: Path) -> dict[str, Any]:
+        with path.open("r", encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def _normalize_snapshot(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+        persistent = snapshot.setdefault("persistent_layer", {})
+        persistent.setdefault("original_intent", "")
+        persistent.setdefault("root_prompt", persistent.get("original_intent", ""))
+        persistent.setdefault("root_context", {})
+        persistent.setdefault("master_contract", None)
+        persistent.setdefault("decisions", [])
+        persistent.setdefault("adrs", [])
+        persistent.setdefault("open_questions", [])
+        persistent.setdefault("node_summaries", [])
+
+        working = snapshot.setdefault("working_layer", {})
+        working.setdefault("recent_facts", [])
+        working.setdefault("active_assumptions", [])
+        working.setdefault("current_scope_fence", {"allowed_paths": [], "forbidden_paths": []})
+        working.setdefault("sibling_contract_snapshots", [])
+        working.setdefault("pending_plan_reconfirmations", [])
+        working.setdefault("deferred_replan_nodes", [])
+
+        tree_state = snapshot.setdefault("tree_state", {})
+        tree_state.setdefault("node_registry", [])
+        tree_state.setdefault("current_node_id", None)
+        tree_state.setdefault("current_gate_id", None)
+        for node in tree_state.get("node_registry", []):
+            if not isinstance(node, dict):
+                continue
+            if "prompt" not in node:
+                goal_parse = node.get("goal_parse", {})
+                if isinstance(goal_parse, dict):
+                    prompt = goal_parse.get("what")
+                    node["prompt"] = prompt if isinstance(prompt, str) else ""
+                else:
+                    node["prompt"] = ""
+            node.setdefault("children_ids", [])
+            node.setdefault("gate_plan", [])
+            node.setdefault("references", [])
+            node.setdefault("node_summary_ref", None)
+            node.setdefault("planning_mode", None)
+            node.setdefault("is_superseded", False)
+            node.setdefault("superseded_by", None)
+            node.setdefault("split_revision", 1)
+            node.setdefault("split_metadata", None)
+            node.setdefault("hierarchical_number", "")
+            node.setdefault("short_title", "")
+            if node.get("id") == "NODE_ROOT":
+                node["hierarchical_number"] = ""
+                if not str(node.get("short_title", "")).strip():
+                    node["short_title"] = "Root"
+        snapshot.setdefault("gate_runs", [])
+        return snapshot
+
+    def _last_audit_seq(self, project_id: str) -> int:
+        audit_path = self._audit_path(project_id)
+        if not audit_path.exists():
+            return 0
+        last_seq = 0
+        with audit_path.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                item = json.loads(line)
+                last_seq = int(item.get("seq", last_seq))
+        return last_seq
+
+    def _sync_state_cursor_to(self, project_id: str, target_seq: int) -> None:
+        state_path = self._state_path(project_id)
+        if not state_path.exists():
+            return
+        snapshot = self._read_json(state_path)
+        if int(snapshot.get("last_audit_seq", 0)) == target_seq:
+            return
+        snapshot["last_audit_seq"] = target_seq
+        snapshot["updated_at"] = utc_now()
+        self._atomic_write_json(state_path, snapshot)
+
+    def _build_audit_events_from_blueprints(
+        self, project_id: str, event_blueprints: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        next_seq = self._last_audit_seq(project_id) + 1
+        events: list[dict[str, Any]] = []
+        for blueprint in event_blueprints:
+            event = {
+                "seq": next_seq,
+                "event_id": new_id("evt"),
+                "timestamp": utc_now(),
+                "actor": blueprint.get("actor", "orchestrator"),
+                "type": blueprint["type"],
+                "payload": blueprint.get("payload", {}),
+                "project_id": project_id,
+                "node_id": blueprint.get("node_id"),
+                "gate_id": blueprint.get("gate_id"),
+            }
+            events.append(event)
+            next_seq += 1
+        return events
+
+    def append_raw_marker_events(
+        self, project_id: str, event_blueprints: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        if not event_blueprints:
+            return []
+        events = self._build_audit_events_from_blueprints(project_id, event_blueprints)
+        self._append_ndjson(self._audit_path(project_id), events)
+        self._sync_state_cursor_to(project_id, int(events[-1]["seq"]))
+        return events
+
+    def _existing_audit_seqs(self, project_id: str) -> set[int]:
+        audit_path = self._audit_path(project_id)
+        if not audit_path.exists():
+            return set()
+        seqs: set[int] = set()
+        with audit_path.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                item = json.loads(line)
+                seqs.add(int(item.get("seq", 0)))
+        return seqs
+
+    def _missing_tx_events(
+        self, project_id: str, tx_audit_events: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        if not tx_audit_events:
+            return []
+        existing_seqs = self._existing_audit_seqs(project_id)
+        return [
+            event
+            for event in tx_audit_events
+            if int(event.get("seq", 0)) not in existing_seqs
+        ]
+
+    def _ensure_project_files(self, project_id: str) -> None:
+        root = self.project_root(project_id)
+        root.mkdir(parents=True, exist_ok=True)
+        self._tx_dir(project_id).mkdir(parents=True, exist_ok=True)
+        self._checkpoint_state_dir(project_id).mkdir(parents=True, exist_ok=True)
+        self._runtime_checkpoint_dir(project_id).mkdir(parents=True, exist_ok=True)
+        for relative in [
+            "audit.ndjson",
+            "decisions.ndjson",
+            "adrs.ndjson",
+            "gate_runs_archive.ndjson",
+        ]:
+            file_path = root / relative
+            if not file_path.exists():
+                file_path.write_text("", encoding="utf-8")
+
+    def create_project(
+        self,
+        name: str,
+        workspace_root: str,
+        original_intent: str | None = None,
+        why: str | None = None,
+        root_prompt: str | None = None,
+        root_context: dict[str, Any] | None = None,
+    ) -> str:
+        resolved_workspace = resolve_abs_path(workspace_root)
+        workspace_path = Path(resolved_workspace)
+        if not workspace_path.exists():
+            raise ValueError("workspace_root must exist")
+        if not workspace_path.is_absolute():
+            raise ValueError("workspace_root must be absolute")
+
+        normalized_root_prompt = (root_prompt or original_intent or "").strip()
+        if not normalized_root_prompt:
+            raise ValueError("root_prompt (or original_intent) is required")
+        normalized_why = (why or "").strip()
+        normalized_root_context = root_context if isinstance(root_context, dict) else {}
+        if normalized_why and "why" not in normalized_root_context:
+            normalized_root_context = dict(normalized_root_context)
+            normalized_root_context["why"] = normalized_why
+
+        project_id = new_id("proj")
+        self._ensure_project_files(project_id)
+
+        root_node = {
+            "id": "NODE_ROOT",
+            "type": "task",
+            "status": "draft",
+            "parent_id": None,
+            "children_ids": [],
+            "transition_type": "DEEPEN",
+            "planning_mode": None,
+            "depth": 0,
+            "prompt": normalized_root_prompt,
+            "goal_parse": {"what": normalized_root_prompt, "why": normalized_why},
+            "references": [],
+            "gate_plan": [],
+            "is_superseded": False,
+            "superseded_by": None,
+            "split_revision": 1,
+            "split_metadata": None,
+            "hierarchical_number": "",
+            "short_title": "Root",
+        }
+        snapshot = {
+            "schema_version": CURRENT_SCHEMA_VERSION,
+            "snapshot_version": 1,
+            "last_audit_seq": 0,
+            "project": {
+                "id": project_id,
+                "name": name,
+                "workspace_root": resolved_workspace,
+                "created_at": utc_now(),
+                "why": normalized_why,
+            },
+            "persistent_layer": {
+                "original_intent": normalized_root_prompt,
+                "root_prompt": normalized_root_prompt,
+                "root_context": normalized_root_context,
+                "master_contract": None,
+                "decisions": [],
+                "adrs": [],
+                "open_questions": [],
+                "node_summaries": [],
+            },
+            "working_layer": {
+                "recent_facts": [],
+                "active_assumptions": [],
+                "current_scope_fence": {
+                    "allowed_paths": [resolved_workspace],
+                    "forbidden_paths": [],
+                },
+                "sibling_contract_snapshots": [],
+                "pending_plan_reconfirmations": [],
+                "deferred_replan_nodes": [],
+            },
+            "tree_state": {
+                "node_registry": [root_node],
+                "current_node_id": "NODE_ROOT",
+                "current_gate_id": None,
+            },
+            "gate_runs": [],
+            "updated_at": utc_now(),
+        }
+        snapshot = self._normalize_snapshot(snapshot)
+        self._atomic_write_json(self._state_path(project_id), snapshot)
+        meta = {
+            "project_id": project_id,
+            "name": name,
+            "workspace_root": resolved_workspace,
+            "created_at": snapshot["project"]["created_at"],
+            "schema_version": CURRENT_SCHEMA_VERSION,
+        }
+        self._atomic_write_json(self._meta_path(project_id), meta)
+        return project_id
+
+    def list_projects(self) -> list[dict[str, Any]]:
+        results: list[dict[str, Any]] = []
+        for item in sorted(self.projects_root.glob("*")):
+            if not item.is_dir():
+                continue
+            project_id = item.name
+            state_path = self._state_path(project_id)
+            meta_path = self._meta_path(project_id)
+            if not state_path.exists() or not meta_path.exists():
+                continue
+            snapshot = self.load_snapshot(project_id)
+            meta = self._read_json(meta_path)
+            results.append(
+                {
+                    "project_id": project_id,
+                    "name": meta.get("name"),
+                    "workspace_root": meta.get("workspace_root"),
+                    "snapshot_version": snapshot.get("snapshot_version", 0),
+                    "last_audit_seq": snapshot.get("last_audit_seq", 0),
+                    "current_node_id": snapshot["tree_state"].get("current_node_id"),
+                    "current_gate_id": snapshot["tree_state"].get("current_gate_id"),
+                }
+            )
+        return results
+
+    def _tx_file_name(self) -> str:
+        return f"pending_{new_id('tx')}.json"
+
+    def recover_pending_transactions(self, project_id: str) -> None:
+        tx_dir = self._tx_dir(project_id)
+        tx_dir.mkdir(parents=True, exist_ok=True)
+        state_path = self._state_path(project_id)
+        if not state_path.exists():
+            return
+        state = self._read_json(state_path)
+        marker_blueprints: list[dict[str, Any]] = []
+
+        for tx_path in sorted(tx_dir.glob("pending_*.json")):
+            tx_data = self._read_json(tx_path)
+            tx_snapshot = tx_data.get("snapshot", {})
+            tx_audit_events = tx_data.get("audit_events", [])
+            tx_version = int(tx_snapshot.get("snapshot_version", 0))
+            state_version = int(state.get("snapshot_version", 0))
+
+            missing_events = self._missing_tx_events(project_id, tx_audit_events)
+            if tx_version <= state_version:
+                if missing_events:
+                    self._append_ndjson(self._audit_path(project_id), missing_events)
+                    marker_blueprints.append(
+                        {
+                            "type": "RECOVERED_FROM_TX",
+                            "payload": {
+                                "tx_file": tx_path.name,
+                                "mode": "audit_repaired",
+                                "phase_marker": "recovered_from_tx",
+                            },
+                        }
+                    )
+                    inc("tx_recovery_total")
+                tx_path.unlink(missing_ok=True)
+                continue
+
+            if missing_events:
+                self._append_ndjson(self._audit_path(project_id), missing_events)
+
+            self._atomic_write_json(state_path, tx_snapshot)
+            state = tx_snapshot
+            tx_path.unlink(missing_ok=True)
+            marker_blueprints.append(
+                {
+                    "type": "RECOVERED_FROM_TX",
+                    "payload": {
+                        "tx_file": tx_path.name,
+                        "snapshot_version_restored": tx_version,
+                        "phase_marker": "recovered_from_tx",
+                    },
+                }
+            )
+            inc("tx_recovery_total")
+
+        if marker_blueprints:
+            self.append_raw_marker_events(project_id, marker_blueprints)
+        self._reconcile_state_audit_cursor(project_id, emit_marker=True)
+
+    def _reconcile_state_audit_cursor(self, project_id: str, emit_marker: bool = False) -> None:
+        state_path = self._state_path(project_id)
+        if not state_path.exists():
+            return
+        snapshot = self._read_json(state_path)
+        old_seq = int(snapshot.get("last_audit_seq", 0))
+        tail_seq = self._last_audit_seq(project_id)
+        if old_seq == tail_seq:
+            return
+
+        snapshot["last_audit_seq"] = tail_seq
+        snapshot["updated_at"] = utc_now()
+        self._atomic_write_json(state_path, snapshot)
+
+        if emit_marker:
+            marker_events = self.append_raw_marker_events(
+                project_id,
+                [
+                    {
+                        "type": "AUDIT_RECONCILED",
+                        "payload": {
+                            "old_seq": old_seq,
+                            "new_seq": tail_seq,
+                            "phase_marker": "audit_reconciled",
+                        },
+                    }
+                ],
+            )
+            if marker_events:
+                self.logger.info(
+                    "audit_reconciled",
+                    extra={
+                        "project_id": project_id,
+                        "old_seq": old_seq,
+                        "new_seq": marker_events[-1]["seq"],
+                    },
+                )
+
+    def load_snapshot(self, project_id: str) -> dict[str, Any]:
+        self.recover_pending_transactions(project_id)
+        snapshot = self._normalize_snapshot(self._read_json(self._state_path(project_id)))
+        schema_version = str(snapshot.get("schema_version", "1"))
+        if schema_version == CURRENT_SCHEMA_VERSION:
+            return snapshot
+        try:
+            migrated = self._normalize_snapshot(migrate_snapshot(self.project_root(project_id), snapshot))
+            self._atomic_write_json(self._state_path(project_id), migrated)
+            return migrated
+        except NewerSchemaVersionError:
+            raise
+        except MigrationError as exc:
+            self.append_raw_marker_events(
+                project_id,
+                [
+                    {
+                        "type": "MIGRATION_FAILED",
+                        "payload": {
+                            "from_version": schema_version,
+                            "to_version": CURRENT_SCHEMA_VERSION,
+                            "reason": str(exc),
+                            "phase_marker": "migration_failed",
+                        },
+                    },
+                    {
+                        "type": "MIGRATION_RESTORED",
+                        "payload": {
+                            "restored_version": schema_version,
+                            "phase_marker": "migration_restored",
+                        },
+                    },
+                ],
+            )
+            return self._normalize_snapshot(self._read_json(self._state_path(project_id)))
+
+    def iter_audit_since(self, project_id: str, from_seq: int = 0) -> list[dict[str, Any]]:
+        audit_path = self._audit_path(project_id)
+        if not audit_path.exists():
+            return []
+        events: list[dict[str, Any]] = []
+        with audit_path.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                event = json.loads(line)
+                if int(event.get("seq", 0)) > from_seq:
+                    events.append(event)
+        return events
+
+    def commit_snapshot_with_events(
+        self,
+        project_id: str,
+        updated_snapshot: dict[str, Any],
+        event_blueprints: list[dict[str, Any]],
+        use_atomic_tx: bool = True,
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        current_snapshot = self.load_snapshot(project_id)
+        next_snapshot_version = int(current_snapshot.get("snapshot_version", 0)) + 1
+        next_seq = int(current_snapshot.get("last_audit_seq", 0)) + 1
+
+        committed_events: list[dict[str, Any]] = []
+        for blueprint in event_blueprints:
+            committed_events.append(
+                {
+                    "seq": next_seq,
+                    "event_id": new_id("evt"),
+                    "timestamp": utc_now(),
+                    "actor": blueprint.get("actor", "orchestrator"),
+                    "type": blueprint["type"],
+                    "payload": blueprint.get("payload", {}),
+                    "project_id": project_id,
+                    "node_id": blueprint.get("node_id"),
+                    "gate_id": blueprint.get("gate_id"),
+                }
+            )
+            next_seq += 1
+
+        snapshot_to_write = self._normalize_snapshot(json.loads(json.dumps(updated_snapshot)))
+        snapshot_to_write["snapshot_version"] = next_snapshot_version
+        snapshot_to_write["last_audit_seq"] = committed_events[-1]["seq"] if committed_events else int(
+            current_snapshot.get("last_audit_seq", 0)
+        )
+        snapshot_to_write["updated_at"] = utc_now()
+
+        state_path = self._state_path(project_id)
+        if use_atomic_tx:
+            tx_payload = {"snapshot": snapshot_to_write, "audit_events": committed_events}
+            tx_path = self._tx_dir(project_id) / self._tx_file_name()
+            self._atomic_write_json(tx_path, tx_payload)
+
+            if committed_events:
+                self._append_ndjson(self._audit_path(project_id), committed_events)
+            self._atomic_write_json(state_path, snapshot_to_write)
+            tx_path.unlink(missing_ok=True)
+        else:
+            if committed_events:
+                self._append_ndjson(self._audit_path(project_id), committed_events)
+            self._atomic_write_json(state_path, snapshot_to_write)
+
+        return snapshot_to_write, committed_events
+
+    def create_gate_checkpoint(self, project_id: str, gate_id: str, snapshot_version: int) -> Path:
+        checkpoint_path = self._checkpoint_state_dir(project_id) / (
+            f"gate_{gate_id}_{snapshot_version}.json"
+        )
+        shutil.copyfile(self._state_path(project_id), checkpoint_path)
+        return checkpoint_path
+
+    def restore_checkpoint(self, project_id: str, target_gate_id: str) -> dict[str, Any]:
+        pattern = re.compile(rf"^gate_{re.escape(target_gate_id)}_(\d+)\.json$")
+        candidates: list[tuple[int, Path]] = []
+        for path in self._checkpoint_state_dir(project_id).glob(f"gate_{target_gate_id}_*.json"):
+            match = pattern.match(path.name)
+            if not match:
+                continue
+            candidates.append((int(match.group(1)), path))
+        if not candidates:
+            raise ValueError(f"No checkpoint found for gate {target_gate_id}")
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        checkpoint_path = candidates[0][1]
+        return self._read_json(checkpoint_path)
+
+    def append_decisions(self, project_id: str, decisions: list[Any]) -> None:
+        rows = [{"timestamp": utc_now(), "decision": item} for item in decisions]
+        if rows:
+            self._append_ndjson(self.project_root(project_id) / "decisions.ndjson", rows)
+
+    def append_adrs(self, project_id: str, adrs: list[Any]) -> None:
+        rows = [{"timestamp": utc_now(), "adr": item} for item in adrs]
+        if rows:
+            self._append_ndjson(self.project_root(project_id) / "adrs.ndjson", rows)
+
+    def apply_gate_run_retention(
+        self, project_id: str, snapshot: dict[str, Any]
+    ) -> tuple[dict[str, Any], int]:
+        gate_runs = snapshot.get("gate_runs", [])
+        if not isinstance(gate_runs, list):
+            return snapshot, 0
+
+        sticky = [
+            item
+            for item in gate_runs
+            if str(item.get("status", "")).upper() in {"IN_PROGRESS", "FAIL"}
+        ]
+        completed = [
+            item
+            for item in gate_runs
+            if str(item.get("status", "")).upper() not in {"IN_PROGRESS", "FAIL"}
+        ]
+        if len(completed) <= 100:
+            return snapshot, 0
+
+        completed_sorted = sorted(
+            completed, key=lambda item: item.get("updated_at", item.get("created_at", ""))
+        )
+        archive = completed_sorted[:-100]
+        keep = completed_sorted[-100:]
+        if archive:
+            self._append_ndjson(self._archive_path(project_id), archive)
+            snapshot["gate_runs"] = sticky + keep
+            return snapshot, len(archive)
+        return snapshot, 0
+
+    def write_runtime_checkpoint(self, project_id: str, payload: dict[str, Any]) -> Path:
+        runtime_dir = self._runtime_checkpoint_dir(project_id)
+        runtime_dir.mkdir(parents=True, exist_ok=True)
+        checkpoint_id = new_id("runtime")
+        checkpoint_path = runtime_dir / f"{checkpoint_id}.json"
+        self._atomic_write_json(
+            checkpoint_path,
+            {
+                "checkpoint_id": checkpoint_id,
+                "created_at": utc_now(),
+                "payload": payload,
+            },
+        )
+        return checkpoint_path
+
+    def latest_runtime_checkpoint(self, project_id: str) -> dict[str, Any] | None:
+        runtime_dir = self._runtime_checkpoint_dir(project_id)
+        if not runtime_dir.exists():
+            return None
+        candidates = sorted(runtime_dir.glob("runtime_*.json"))
+        if not candidates:
+            return None
+        return self._read_json(candidates[-1])
+
+    def clear_project_runtime_state(self, project_id: str) -> None:
+        state_dir = self._checkpoint_state_dir(project_id)
+        runtime_dir = self._runtime_checkpoint_dir(project_id)
+        tx_dir = self._tx_dir(project_id)
+        for target in [state_dir, runtime_dir, tx_dir]:
+            if target.exists():
+                shutil.rmtree(target, ignore_errors=True)
+            target.mkdir(parents=True, exist_ok=True)

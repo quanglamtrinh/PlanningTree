@@ -1,0 +1,12 @@
+{
+  "checkpoint_id": "runtime_35c6d16b52",
+  "created_at": "2026-02-27T20:14:55.769642+00:00",
+  "payload": {
+    "action": "run_gate:start",
+    "payload": {
+      "node_id": "NODE_dd47b7e025",
+      "gate_id": "GATE_01",
+      "idempotency_key_client": "idem-1772223295451-49254e10e09f4"
+    }
+  }
+}

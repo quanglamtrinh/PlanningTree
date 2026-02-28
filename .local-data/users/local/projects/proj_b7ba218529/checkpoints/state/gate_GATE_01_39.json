@@ -1,0 +1,408 @@
+{
+  "schema_version": "1",
+  "snapshot_version": 39,
+  "last_audit_seq": 64,
+  "project": {
+    "id": "proj_b7ba218529",
+    "name": "WS v1 Demo",
+    "workspace_root": "C:\\Users\\Thong\\PlanningTree\\PlanningTreeCodex",
+    "created_at": "2026-02-27T07:38:28.866871+00:00",
+    "why": "Prove WS v1 flow"
+  },
+  "persistent_layer": {
+    "original_intent": "Create task -> plan -> run 1 gate",
+    "master_contract": {
+      "version": "v0",
+      "details": "No contract changes from deterministic stub"
+    },
+    "decisions": [],
+    "adrs": [],
+    "open_questions": [],
+    "node_summaries": []
+  },
+  "working_layer": {
+    "recent_facts": [
+      {
+        "seed": "ae99152dbfe3c78f"
+      },
+      {
+        "seed": "ff04bfc52e664b0a"
+      }
+    ],
+    "active_assumptions": [],
+    "current_scope_fence": {
+      "allowed_paths": [
+        "C:\\Users\\Thong\\PlanningTree\\PlanningTreeCodex"
+      ],
+      "forbidden_paths": []
+    },
+    "sibling_contract_snapshots": [
+      {
+        "parent_node_id": "NODE_ROOT",
+        "sibling_node_id": "NODE_dc4664bcc7",
+        "sibling_status": "planned",
+        "gate_ids": [
+          "GATE_01"
+        ],
+        "contract_version": "v0",
+        "captured_snapshot_version": 38,
+        "captured_audit_seq": 63,
+        "captured_at": "2026-02-27T19:31:52.374531+00:00"
+      },
+      {
+        "parent_node_id": "NODE_ROOT",
+        "sibling_node_id": "NODE_7e4b9ae1a2",
+        "sibling_status": "draft",
+        "gate_ids": [],
+        "contract_version": "v0",
+        "captured_snapshot_version": 38,
+        "captured_audit_seq": 63,
+        "captured_at": "2026-02-27T19:31:52.374561+00:00"
+      },
+      {
+        "parent_node_id": "NODE_dc4664bcc7",
+        "sibling_node_id": "NODE_97a42b6ba6",
+        "sibling_status": "planned",
+        "gate_ids": [
+          "GATE_01"
+        ],
+        "contract_version": "v0",
+        "captured_snapshot_version": 38,
+        "captured_audit_seq": 63,
+        "captured_at": "2026-02-27T19:31:52.374571+00:00"
+      },
+      {
+        "parent_node_id": "NODE_97a42b6ba6",
+        "sibling_node_id": "NODE_7a6e73dda2",
+        "sibling_status": "draft",
+        "gate_ids": [],
+        "contract_version": "v0",
+        "captured_snapshot_version": 38,
+        "captured_audit_seq": 63,
+        "captured_at": "2026-02-27T19:31:52.374584+00:00"
+      },
+      {
+        "parent_node_id": "NODE_97a42b6ba6",
+        "sibling_node_id": "NODE_9d8b3e195c",
+        "sibling_status": "planned",
+        "gate_ids": [
+          "GATE_01"
+        ],
+        "contract_version": "v0",
+        "captured_snapshot_version": 38,
+        "captured_audit_seq": 63,
+        "captured_at": "2026-02-27T19:31:52.374604+00:00"
+      },
+      {
+        "parent_node_id": "NODE_7a6e73dda2",
+        "sibling_node_id": "NODE_00bf74db16",
+        "sibling_status": "planned",
+        "gate_ids": [
+          "GATE_01"
+        ],
+        "contract_version": "v0",
+        "captured_snapshot_version": 38,
+        "captured_audit_seq": 63,
+        "captured_at": "2026-02-27T19:31:52.374613+00:00"
+      },
+      {
+        "parent_node_id": "NODE_00bf74db16",
+        "sibling_node_id": "NODE_7ca67db72a",
+        "sibling_status": "planned",
+        "gate_ids": [
+          "GATE_01"
+        ],
+        "contract_version": "v0",
+        "captured_snapshot_version": 38,
+        "captured_audit_seq": 63,
+        "captured_at": "2026-02-27T19:31:52.374621+00:00"
+      },
+      {
+        "parent_node_id": "NODE_7ca67db72a",
+        "sibling_node_id": "NODE_a2c0c587d6",
+        "sibling_status": "draft",
+        "gate_ids": [],
+        "contract_version": "v0",
+        "captured_snapshot_version": 38,
+        "captured_audit_seq": 63,
+        "captured_at": "2026-02-27T19:31:52.374627+00:00"
+      },
+      {
+        "parent_node_id": "NODE_9d8b3e195c",
+        "sibling_node_id": "NODE_04163f0c61",
+        "sibling_status": "planned",
+        "gate_ids": [
+          "GATE_01"
+        ],
+        "contract_version": "v0",
+        "captured_snapshot_version": 38,
+        "captured_audit_seq": 63,
+        "captured_at": "2026-02-27T19:31:52.375127+00:00"
+      }
+    ],
+    "pending_plan_reconfirmations": [],
+    "deferred_replan_nodes": []
+  },
+  "tree_state": {
+    "node_registry": [
+      {
+        "id": "NODE_ROOT",
+        "type": "task",
+        "status": "planned",
+        "parent_id": null,
+        "children_ids": [
+          "NODE_dc4664bcc7",
+          "NODE_7e4b9ae1a2"
+        ],
+        "transition_type": "DEEPEN",
+        "planning_mode": "finish",
+        "depth": 0,
+        "goal_parse": {
+          "what": "Create task -> plan -> run 1 gate",
+          "why": "Prove WS v1 flow"
+        },
+        "references": [],
+        "gate_plan": [
+          {
+            "gate_id": "GATE_01",
+            "title": "Create task -> plan -> run 1 gate",
+            "status": "planned"
+          }
+        ],
+        "node_summary_ref": null
+      },
+      {
+        "id": "NODE_dc4664bcc7",
+        "type": "task",
+        "status": "planned",
+        "parent_id": "NODE_ROOT",
+        "children_ids": [
+          "NODE_97a42b6ba6"
+        ],
+        "transition_type": "DEEPEN",
+        "planning_mode": "finish",
+        "depth": 1,
+        "goal_parse": {
+          "what": "Implement current task slice",
+          "why": "WS v1 execution"
+        },
+        "references": [],
+        "gate_plan": [
+          {
+            "gate_id": "GATE_01",
+            "title": "Implement current task slice",
+            "status": "planned"
+          }
+        ],
+        "node_summary_ref": null
+      },
+      {
+        "id": "NODE_97a42b6ba6",
+        "type": "task",
+        "status": "planned",
+        "parent_id": "NODE_dc4664bcc7",
+        "children_ids": [
+          "NODE_7a6e73dda2",
+          "NODE_9d8b3e195c"
+        ],
+        "transition_type": "DEEPEN",
+        "planning_mode": "finish",
+        "depth": 2,
+        "goal_parse": {
+          "what": "Implement current task slice",
+          "why": "WS v1 execution"
+        },
+        "references": [],
+        "gate_plan": [
+          {
+            "gate_id": "GATE_01",
+            "title": "Implement current task slice",
+            "status": "planned"
+          }
+        ],
+        "node_summary_ref": null
+      },
+      {
+        "id": "NODE_7a6e73dda2",
+        "type": "task",
+        "status": "draft",
+        "parent_id": "NODE_97a42b6ba6",
+        "children_ids": [
+          "NODE_00bf74db16"
+        ],
+        "transition_type": "DEEPEN",
+        "planning_mode": "finish",
+        "depth": 3,
+        "goal_parse": {
+          "what": "Implement current task slice",
+          "why": "WS v1 execution"
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null
+      },
+      {
+        "id": "NODE_00bf74db16",
+        "type": "task",
+        "status": "planned",
+        "parent_id": "NODE_7a6e73dda2",
+        "children_ids": [
+          "NODE_7ca67db72a"
+        ],
+        "transition_type": "DEEPEN",
+        "planning_mode": "finish",
+        "depth": 4,
+        "goal_parse": {
+          "what": "Implement current task slice",
+          "why": "WS v1 execution"
+        },
+        "references": [],
+        "gate_plan": [
+          {
+            "gate_id": "GATE_01",
+            "title": "Implement current task slice",
+            "status": "planned"
+          }
+        ],
+        "node_summary_ref": null
+      },
+      {
+        "id": "NODE_7ca67db72a",
+        "type": "task",
+        "status": "planned",
+        "parent_id": "NODE_00bf74db16",
+        "children_ids": [
+          "NODE_a2c0c587d6"
+        ],
+        "transition_type": "DEEPEN",
+        "planning_mode": "finish",
+        "depth": 5,
+        "goal_parse": {
+          "what": "Implement current task slice",
+          "why": "WS v1 execution"
+        },
+        "references": [],
+        "gate_plan": [
+          {
+            "gate_id": "GATE_01",
+            "title": "Implement current task slice",
+            "status": "planned"
+          }
+        ],
+        "node_summary_ref": null
+      },
+      {
+        "id": "NODE_a2c0c587d6",
+        "type": "task",
+        "status": "draft",
+        "parent_id": "NODE_7ca67db72a",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": "finish",
+        "depth": 6,
+        "goal_parse": {
+          "what": "Implement current task slice",
+          "why": "WS v1 execution"
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null
+      },
+      {
+        "id": "NODE_9d8b3e195c",
+        "type": "task",
+        "status": "planned",
+        "parent_id": "NODE_97a42b6ba6",
+        "children_ids": [
+          "NODE_04163f0c61"
+        ],
+        "transition_type": "DEEPEN",
+        "planning_mode": "finish",
+        "depth": 3,
+        "goal_parse": {
+          "what": "Implement current task slice",
+          "why": "WS v1 execution"
+        },
+        "references": [],
+        "gate_plan": [
+          {
+            "gate_id": "GATE_01",
+            "title": "Implement current task slice",
+            "status": "planned"
+          }
+        ],
+        "node_summary_ref": null
+      },
+      {
+        "id": "NODE_7e4b9ae1a2",
+        "type": "task",
+        "status": "draft",
+        "parent_id": "NODE_ROOT",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": "finish",
+        "depth": 1,
+        "goal_parse": {
+          "what": "Implement current task slice",
+          "why": "WS v1 execution"
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null
+      },
+      {
+        "id": "NODE_04163f0c61",
+        "type": "task",
+        "status": "planned",
+        "parent_id": "NODE_9d8b3e195c",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": "finish",
+        "depth": 4,
+        "goal_parse": {
+          "what": "Implement current task slice",
+          "why": "WS v1 execution"
+        },
+        "references": [],
+        "gate_plan": [
+          {
+            "gate_id": "GATE_01",
+            "title": "Implement current task slice",
+            "status": "planned"
+          }
+        ],
+        "node_summary_ref": null
+      }
+    ],
+    "current_node_id": "NODE_9d8b3e195c",
+    "current_gate_id": null
+  },
+  "gate_runs": [
+    {
+      "run_id": "run_ffd874c737",
+      "idempotency_key": "idem-1772177935607-ef1d7c81648698",
+      "node_id": "NODE_ROOT",
+      "gate_id": "GATE_01",
+      "status": "PASS",
+      "created_at": "2026-02-27T07:38:55.937413+00:00",
+      "updated_at": "2026-02-27T07:38:55.937424+00:00"
+    },
+    {
+      "run_id": "run_23dd29ae40",
+      "idempotency_key": "idem-1772213002968-8f472399360728::attempt_1",
+      "idempotency_key_client": "idem-1772213002968-8f472399360728",
+      "idempotency_key_internal": "idem-1772213002968-8f472399360728::attempt_1",
+      "attempt_no": 1,
+      "node_id": "NODE_7ca67db72a",
+      "gate_id": "GATE_01",
+      "status": "PASS",
+      "blocker_type": null,
+      "requires_replan": false,
+      "impacted_node_ids": [],
+      "snapshot_version_at_creation": 23,
+      "created_at": "2026-02-27T17:23:22.983738+00:00",
+      "updated_at": "2026-02-27T17:23:22.983747+00:00"
+    }
+  ],
+  "updated_at": "2026-02-27T19:31:52.378729+00:00"
+}
