@@ -10,7 +10,7 @@ export function ContextLens({ snapshot }: Props) {
   if (!snapshot) {
     return (
       <section className="panel context-lens">
-        <div className="context-lens-head">
+        <div className="panel-header">
           <h3>Context Lens</h3>
         </div>
         <p>No snapshot loaded.</p>
@@ -44,7 +44,7 @@ export function ContextLens({ snapshot }: Props) {
 
   return (
     <section className="panel context-lens">
-      <div className="context-lens-head">
+      <div className="panel-header">
         <h3>Context Lens</h3>
       </div>
       <div className="lens-block">

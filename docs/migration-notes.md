@@ -25,7 +25,7 @@ Creation-first compatibility notes (Phase A):
 
 Walking Skeleton identity compatibility:
 - New WS splits write identity to `node.split_metadata.ws_identity`:
-  - `{ epic_id, phase }`
+  - `{ epic_id, phase }` where `phase` may be `A|B|C|D|E|null`
 - Legacy nodes without `ws_identity` are resolved at runtime via ancestry fallback.
 - No one-shot migration is required for existing projects.
 

@@ -1,12 +1,9 @@
 import { expect, test } from "@playwright/test";
 
-import { WORKSPACE_ROOT } from "./helpers";
-
 test("happy path: create -> plan -> run -> rollback", async ({ page }) => {
   await page.goto("/");
 
-  await page.getByLabel("Workspace Root").fill(WORKSPACE_ROOT);
-  await page.getByRole("button", { name: "Create" }).click();
+  await page.getByRole("button", { name: "Create Project" }).click();
 
   const selectedProject = page.locator("label:has-text('Selected Project') select");
   await expect(selectedProject).not.toHaveValue("");
@@ -23,4 +20,3 @@ test("happy path: create -> plan -> run -> rollback", async ({ page }) => {
 
   await expect(page.getByTestId("node-detail-panel")).toBeVisible();
 });
-

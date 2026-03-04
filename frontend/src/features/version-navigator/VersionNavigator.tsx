@@ -99,7 +99,7 @@ export function VersionNavigator({
       {open ? (
         <div className="version-nav-panel">
           <div className="version-nav-head">
-            <strong>Version History</strong>
+            <h3>Version History</h3>
             <button type="button" onClick={() => setOpen(false)}>
               Close
             </button>

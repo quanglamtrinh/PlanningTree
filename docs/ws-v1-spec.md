@@ -36,7 +36,7 @@ Walking Skeleton identity metadata:
 - Epic/phase lineage is stored under `node.split_metadata.ws_identity`.
 - Shape:
   - `epic_id: string`
-  - `phase: "A" | "B" | "C" | null` (`null` for epic node itself)
+  - `phase: "A" | "B" | "C" | "D" | "E" | null` (`null` for epic node itself)
 
 UI expectations:
 - Nodes are rendered in React Flow tree.
@@ -67,6 +67,8 @@ Split shape:
   - Phase A: Fake/Walk
   - Phase B: Real/Connect
   - Phase C: Harden
+  - Phase D: Refinement (optional)
+  - Phase E: Polish (optional)
 
 Constraints:
 - Vertical path across layers.
@@ -132,9 +134,50 @@ Execution shape:
   - Parent auto-closes when all active children are closed (except root).
 
 ### Walking Skeleton topology
-- WS split is normalized to exactly:
+- WS split uses dynamic topology in real mode:
+  - epic count: `1..3`
+  - phase count per epic: `2..5` (`A..E`)
+- Deterministic fallback keeps fixed topology:
   - `2` epic siblings
   - each epic has `3` phase siblings (`A/B/C`)
+
+## WS-05 v4.2 Additions
+
+### Real split with drift guard
+- Real split runs two Codex calls per attempt:
+  - generation call
+  - drift-evaluation call
+- Retry loop is internal (`3` attempts total):
+  - `standard` -> `guided` -> `strict`
+- No user prompt in retry loop.
+- If drift persists after retries:
+  - `split_source=fallback_drift_exhausted`
+  - deterministic fallback payload is applied.
+
+### Drift criteria
+- Common criteria:
+  - `scope_containment`
+  - `root_relevance`
+  - `no_phantom_concepts`
+- WS-specific criteria:
+  - `epic_scope_separation`
+  - `phase_lifecycle_coherence`
+- Slice-specific criteria:
+  - `sequential_logic`
+  - `no_overlap`
+  - `coverage`
+
+### Split diagnostics
+- Split metadata stores `drift_diagnostics` for the latest split:
+  - `total_attempts`
+  - `drift_retry_count`
+  - `last_failed_criteria`
+  - `last_drift_reasons`
+  - `parent_chain_depth`
+  - `parent_chain_truncated`
+  - `failure_stage`
+- Diagnostics are overwritten per split revision.
+- Historical diagnostics are available via version history snapshots.
 
 ### Versioned restore
 - Version history is append-only and branching via `parent_version_id`.

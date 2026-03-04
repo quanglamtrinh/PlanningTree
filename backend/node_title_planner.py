@@ -13,6 +13,8 @@ class NodeTitlePlanner:
         "A": "Fake/Walk",
         "B": "Real/Connect",
         "C": "Harden",
+        "D": "Refinement",
+        "E": "Polish",
     }
 
     def __init__(
@@ -27,8 +29,11 @@ class NodeTitlePlanner:
         self.timeout_sec = max(1, int(timeout_sec))
 
     def _fallback_title(self, prompt: str, phase_key: str | None = None) -> str:
-        if isinstance(phase_key, str) and phase_key in self.PHASE_LABELS:
-            return self.PHASE_LABELS[phase_key]
+        if isinstance(phase_key, str):
+            if phase_key in self.PHASE_LABELS:
+                return self.PHASE_LABELS[phase_key]
+            if phase_key.strip():
+                return f"Phase {phase_key.strip()}"
         clean = re.sub(r"[\r\n\t]+", " ", str(prompt or "").strip())
         clean = re.sub(r"[^A-Za-z0-9/\- ]+", " ", clean)
         parts = [part for part in clean.split(" ") if part]

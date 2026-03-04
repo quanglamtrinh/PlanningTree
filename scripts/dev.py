@@ -1,6 +1,7 @@
 import argparse
 import os
 import signal
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -16,21 +17,43 @@ def terminate_process(proc: subprocess.Popen[bytes] | subprocess.Popen[str] | No
         proc.kill()
 
 
+def resolve_codex_cmd(explicit_value: str) -> str:
+    if explicit_value:
+        return explicit_value
+    discovered = shutil.which("codex")
+    if discovered:
+        return discovered
+    extension_root = Path.home() / ".vscode" / "extensions"
+    if extension_root.exists():
+        for candidate in sorted(extension_root.glob("openai.chatgpt-*"), reverse=True):
+            candidate_exe = candidate / "bin" / "windows-x86_64" / "codex.exe"
+            if candidate_exe.exists():
+                return str(candidate_exe)
+    return "codex"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Start PlanningTree backend + frontend.")
     parser.add_argument("--backend-port", type=int, default=8000)
     parser.add_argument("--frontend-port", type=int, default=5173)
     parser.add_argument("--backend-host", default="127.0.0.1")
     parser.add_argument("--frontend-host", default="127.0.0.1")
+    parser.add_argument("--worker-mode", default="real_codex_cli")
+    parser.add_argument("--interpreter-mode", default="stub")
+    parser.add_argument("--split-source", default="real")
+    parser.add_argument("--codex-cmd", default="")
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parent.parent
     data_root = repo_root / ".local-data"
 
     backend_env = os.environ.copy()
-    backend_env.setdefault("PLANNINGTREE_WORKER_MODE", "deterministic_stub")
-    backend_env.setdefault("PLANNINGTREE_INTERPRETER_MODE", "stub")
+    backend_env.setdefault("PLANNINGTREE_WORKER_MODE", args.worker_mode)
+    backend_env.setdefault("PLANNINGTREE_INTERPRETER_MODE", args.interpreter_mode)
+    backend_env.setdefault("PLANNINGTREE_SPLIT_SOURCE", args.split_source)
     backend_env.setdefault("PLANNINGTREE_DATA_ROOT", str(data_root))
+    codex_cmd = resolve_codex_cmd(args.codex_cmd)
+    backend_env.setdefault("PLANNINGTREE_CODEX_CMD", codex_cmd)
 
     frontend_env = os.environ.copy()
     frontend_env.setdefault("VITE_API_BASE", f"http://{args.backend_host}:{args.backend_port}")
@@ -91,4 +114,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

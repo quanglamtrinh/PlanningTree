@@ -238,6 +238,12 @@ class Orchestrator:
             return "Real/Connect"
         if phase_key == "C":
             return "Harden"
+        if phase_key == "D":
+            return "Refinement"
+        if phase_key == "E":
+            return "Polish"
+        if isinstance(phase_key, str) and phase_key.strip():
+            return f"Phase {phase_key.strip()}"
         return ""
 
     def _fallback_short_title(self, prompt: str, phase_key: str | None = None) -> str:
@@ -278,7 +284,7 @@ class Orchestrator:
         metadata_identity = self._ws_identity_from_split_metadata(node)
         if metadata_identity is not None:
             _, phase = metadata_identity
-            if phase in {"A", "B", "C"}:
+            if phase in {"A", "B", "C", "D", "E"}:
                 return phase
         if node.get("type") != "phase":
             return None
@@ -291,7 +297,7 @@ class Orchestrator:
             parent_identity = self._ws_identity_from_split_metadata(parent)
             if parent_identity is not None:
                 _, parent_phase = parent_identity
-                if parent_phase in {"A", "B", "C"}:
+                if parent_phase in {"A", "B", "C", "D", "E"}:
                     phase_depth += 1
                 else:
                     break
@@ -300,7 +306,7 @@ class Orchestrator:
             elif parent.get("type") == "epic":
                 break
             parent_id = parent.get("parent_id")
-        return {1: "A", 2: "B", 3: "C"}.get(phase_depth)
+        return {1: "A", 2: "B", 3: "C", 4: "D", 5: "E"}.get(phase_depth)
 
     def _find_epic_anchor_number(
         self,
@@ -672,7 +678,7 @@ class Orchestrator:
         phase: str | None
         if phase_value is None:
             phase = None
-        elif isinstance(phase_value, str) and phase_value in {"A", "B", "C"}:
+        elif isinstance(phase_value, str) and phase_value in {"A", "B", "C", "D", "E"}:
             phase = phase_value
         else:
             phase = None
@@ -705,13 +711,13 @@ class Orchestrator:
                 epic_id, _ = parent_identity
                 if phase_depth <= 0:
                     return epic_id, None
-                phase = {1: "A", 2: "B", 3: "C"}.get(phase_depth)
+                phase = {1: "A", 2: "B", 3: "C", 4: "D", 5: "E"}.get(phase_depth)
                 return epic_id, phase
             if parent.get("type") == "epic":
                 epic_id = str(parent.get("id", "")).strip() or "WS-LEGACY"
                 if phase_depth <= 0:
                     return epic_id, None
-                phase = {1: "A", 2: "B", 3: "C"}.get(phase_depth)
+                phase = {1: "A", 2: "B", 3: "C", 4: "D", 5: "E"}.get(phase_depth)
                 return epic_id, phase
             if parent.get("type") == "phase":
                 phase_depth += 1
@@ -742,7 +748,7 @@ class Orchestrator:
                 identity = self._resolve_ws_identity(str(ancestor.get("id")), node_by_id)
                 if identity is not None:
                     epic_id, phase = identity
-                    if phase in {"A", "B", "C"}:
+                    if phase in {"A", "B", "C", "D", "E"}:
                         summary = summaries_index.get(ancestor.get("node_summary_ref"), {})
                         surfaces_proved = summary.get("surfaces_proved", [])
                         if not isinstance(surfaces_proved, list):
@@ -767,6 +773,41 @@ class Orchestrator:
         if len(result) > max_items:
             result = result[:max_items]
         return list(reversed(result))
+
+    def _build_parent_chain_prompts(
+        self,
+        snapshot: dict[str, Any],
+        node_id: str,
+        max_depth: int = 6,
+    ) -> tuple[list[str], int, bool]:
+        node_by_id = self._node_index(snapshot)
+        current = node_by_id.get(node_id)
+        if current is None:
+            return [], 0, False
+
+        chain: list[str] = []
+        parent_id = current.get("parent_id")
+        while isinstance(parent_id, str):
+            if parent_id == "NODE_ROOT":
+                break
+            parent = node_by_id.get(parent_id)
+            if parent is None:
+                break
+            prompt = str(parent.get("prompt", "")).strip()
+            if not prompt:
+                goal_parse = parent.get("goal_parse", {})
+                if isinstance(goal_parse, dict):
+                    prompt = str(goal_parse.get("what", "")).strip()
+            if prompt:
+                chain.append(prompt)
+            parent_id = parent.get("parent_id")
+
+        chain = list(reversed(chain))
+        depth = len(chain)
+        truncated = depth > max_depth
+        if truncated:
+            chain = [chain[0], *chain[-5:]]
+        return chain, depth, truncated
 
     def _merge_split_metadata(
         self, node: dict[str, Any], updates: dict[str, Any]
@@ -850,6 +891,9 @@ class Orchestrator:
         if not effective_prompt:
             raise ValueError(f"Node {node_id} does not have a prompt to split")
 
+        parent_chain_prompts, parent_chain_depth, parent_chain_truncated = (
+            self._build_parent_chain_prompts(snapshot, node_id)
+        )
         split_context = {
             "mode": "split",
             "split_mode": split_mode,
@@ -859,6 +903,7 @@ class Orchestrator:
                 "root_prompt",
                 snapshot.get("persistent_layer", {}).get("original_intent", ""),
             ),
+            "root_intent": snapshot.get("persistent_layer", {}).get("original_intent", ""),
             "current_node_prompt": effective_prompt,
             "tree_depth": int(node.get("depth", 0)),
             "existing_children_count": len(self._active_child_nodes(snapshot, node_id)),
@@ -866,6 +911,9 @@ class Orchestrator:
                 snapshot, node_id
             ),
             "prior_phase_summaries": self._build_prior_phase_summaries(snapshot, node_id),
+            "parent_chain_prompts": parent_chain_prompts,
+            "parent_chain_depth": parent_chain_depth,
+            "parent_chain_truncated": parent_chain_truncated,
         }
         split_result = self.worker_adapter.split_node(split_context)
         planner_payload = split_result.get("split_result")
@@ -875,6 +923,15 @@ class Orchestrator:
         split_warnings = split_result.get("split_warnings", [])
         if not isinstance(split_warnings, list):
             split_warnings = []
+        if parent_chain_truncated:
+            split_warnings.append(
+                {
+                    "code": "parent_chain_truncated",
+                    "message": "Parent chain was truncated to first + last five prompts.",
+                    "recoverable": False,
+                    "action_hint": "review_split_result",
+                }
+            )
 
         updated = copy.deepcopy(snapshot)
         updated_node = self._find_node(updated, node_id)
@@ -920,32 +977,21 @@ class Orchestrator:
                 raise ValueError("walking_skeleton split_result must include epics")
             if not isinstance(phases, dict):
                 raise ValueError("walking_skeleton split_result must include phases_per_epic")
-
-            if len(epics_raw) != 2:
-                split_warnings.append(
-                    {
-                        "code": "ws_epic_count_normalized",
-                        "message": "Walking Skeleton was normalized to exactly 2 epics.",
-                        "recoverable": False,
-                        "action_hint": "review_split_result",
-                    }
-                )
-
+            seen_epic_ids: set[str] = set()
             normalized_epics: list[dict[str, str]] = []
-            for epic_index in range(2):
-                epic_item = epics_raw[epic_index] if epic_index < len(epics_raw) else {}
-                if isinstance(epic_item, dict):
-                    epic_id = str(epic_item.get("epic_id", "")).strip() or f"WS-{epic_index + 1:02d}"
-                    epic_prompt = str(epic_item.get("prompt", "")).strip() or str(
-                        epic_item.get("title", "")
-                    ).strip()
-                    epic_title = str(epic_item.get("title", epic_prompt)).strip()
-                else:
-                    epic_id = str(epic_item).strip() or f"WS-{epic_index + 1:02d}"
-                    epic_prompt = epic_id
-                    epic_title = epic_id
+            for epic_index, epic_item in enumerate(epics_raw, start=1):
+                if not isinstance(epic_item, dict):
+                    raise ValueError("walking_skeleton epic item must be object")
+                epic_id = str(epic_item.get("epic_id", "")).strip() or f"WS-{epic_index:02d}"
+                if epic_id in seen_epic_ids:
+                    raise ValueError(f"walking_skeleton epic_id duplicated: {epic_id}")
+                seen_epic_ids.add(epic_id)
+                epic_prompt = str(epic_item.get("prompt", "")).strip() or str(
+                    epic_item.get("title", "")
+                ).strip()
+                epic_title = str(epic_item.get("title", epic_prompt)).strip()
                 if not epic_prompt:
-                    epic_prompt = f"Epic {epic_index + 1}: {effective_prompt[:160]}"
+                    raise ValueError(f"walking_skeleton epic prompt missing for {epic_id}")
                 if not epic_title:
                     epic_title = epic_prompt
                 normalized_epics.append(
@@ -955,14 +1001,6 @@ class Orchestrator:
                         "epic_title": epic_title,
                     }
                 )
-
-            seen_epic_ids: set[str] = set()
-            for idx, epic in enumerate(normalized_epics, start=1):
-                epic_id = str(epic.get("epic_id", "")).strip() or f"WS-{idx:02d}"
-                if epic_id in seen_epic_ids:
-                    epic_id = f"WS-{idx:02d}"
-                seen_epic_ids.add(epic_id)
-                epic["epic_id"] = epic_id
 
             for epic_index, epic_data in enumerate(normalized_epics, start=1):
                 epic_id = epic_data["epic_id"]
@@ -1002,8 +1040,15 @@ class Orchestrator:
 
                 phase_set = phases.get(epic_id)
                 if not isinstance(phase_set, dict):
-                    phase_set = {}
-                for phase_key in ["A", "B", "C"]:
+                    raise ValueError(f"walking_skeleton phases missing for {epic_id}")
+                ordered_phase_keys = [
+                    phase_key
+                    for phase_key in ["A", "B", "C", "D", "E"]
+                    if phase_key in phase_set
+                ]
+                if not ordered_phase_keys:
+                    raise ValueError(f"walking_skeleton phases empty for {epic_id}")
+                for phase_index, phase_key in enumerate(ordered_phase_keys, start=1):
                     phase_entry = phase_set.get(phase_key)
                     phase_prompt = ""
                     phase_dod = ""
@@ -1025,7 +1070,7 @@ class Orchestrator:
                         },
                     )
                     phase_node["status"] = (
-                        "draft" if epic_index == 1 and phase_key == "A" else "locked"
+                        "draft" if epic_index == 1 and phase_index == 1 else "locked"
                     )
                     self._merge_split_metadata(
                         phase_node,
@@ -1103,6 +1148,9 @@ class Orchestrator:
             child["short_title"] = assigned.strip()
 
         updated_node["split_revision"] = next_revision
+        drift_diagnostics = split_result.get("drift_diagnostics")
+        if not isinstance(drift_diagnostics, dict):
+            drift_diagnostics = {}
         self._merge_split_metadata(
             updated_node,
             {
@@ -1110,6 +1158,8 @@ class Orchestrator:
                 "split_source": split_source,
                 "split_result": planner_payload,
                 "split_warnings": split_warnings,
+                # Overwritten per split revision; version history preserves prior diagnostics.
+                "drift_diagnostics": drift_diagnostics,
                 "created_node_ids": created_node_ids,
                 "superseded_node_ids": superseded_node_ids,
             },

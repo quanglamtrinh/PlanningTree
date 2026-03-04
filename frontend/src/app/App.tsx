@@ -12,9 +12,7 @@ import type {
 import { applyIncomingEvent, initialWsState } from "../store";
 import { createSseManager, type SseStatus } from "../sseManager";
 import { resolveSelectedNodeId } from "../selection";
-import { ContextLens } from "../features/context-lens/ContextLens";
 import { WorkflowGraph } from "../features/graph/WorkflowGraph";
-import { NodeDetailPanel } from "../features/node-detail/NodeDetailPanel";
 import { ReconfirmationPanel } from "../features/reconfirmation/ReconfirmationPanel";
 import { VersionNavigator } from "../features/version-navigator/VersionNavigator";
 
@@ -22,21 +20,7 @@ function makeIdempotencyKey(): string {
   return `idem-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-function parseRootContextInput(value: string): Record<string, unknown> {
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return {};
-  }
-  try {
-    const parsed = JSON.parse(trimmed);
-    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    // Fallback below.
-  }
-  return { notes: trimmed };
-}
+const NEW_PROJECT_OPTION = "__new_project__";
 
 function statusAlias(status: string): string {
   if (status === "running") {
@@ -123,6 +107,16 @@ function hasActiveChildren(nodes: NodeRecord[], nodeId: string | null): boolean 
   return false;
 }
 
+// ─── Theme definitions ────────────────────────────────────────────────────
+const THEMES = [
+  { id: "warm-earth", label: "Warm Earth", swatch: "#b34e12" },
+  { id: "slate", label: "Slate Pro", swatch: "#2d55b8" },
+  { id: "forest", label: "Forest", swatch: "#1e6b45" },
+  { id: "obsidian", label: "Obsidian", swatch: "#f0956a" },
+  { id: "amethyst", label: "Amethyst", swatch: "#6340bf" },
+] as const;
+type ThemeId = typeof THEMES[number]["id"];
+
 export function App() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
@@ -137,6 +131,12 @@ export function App() {
   const [staleWhilePreview, setStaleWhilePreview] = useState(false);
   const [showSuperseded, setShowSuperseded] = useState(false);
   const [collapseOverrides, setCollapseOverrides] = useState<Record<string, boolean>>({});
+  const [isGraphFullscreen, setIsGraphFullscreen] = useState(false);
+
+  // Theme
+  const [theme, setTheme] = useState<ThemeId>(() => {
+    return (window.localStorage.getItem("planningtree.theme") as ThemeId) ?? "warm-earth";
+  });
 
   const [isCreatingNode, setIsCreatingNode] = useState(false);
   const [planningNodeId, setPlanningNodeId] = useState<string | null>(null);
@@ -158,10 +158,9 @@ export function App() {
     }
     return window.localStorage.getItem("planningtree.workspaceRoot") ?? fromEnv;
   });
-  const [rootPrompt, setRootPrompt] = useState("Create task -> plan -> run 1 gate");
-  const [rootContextInput, setRootContextInput] = useState('{"why":"Prove WS v1 flow"}');
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const previewModeRef = useRef(false);
+  const isCreatingNewProject = selectedProjectId === "";
 
   const currentNodeId = snapshot?.tree_state.current_node_id ?? null;
   const nodes = Array.isArray(snapshot?.tree_state?.node_registry)
@@ -209,6 +208,28 @@ export function App() {
   useEffect(() => {
     previewModeRef.current = isPreviewMode;
   }, [isPreviewMode]);
+
+  // Apply theme to root element
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === "warm-earth") {
+      root.removeAttribute("data-theme");
+    } else {
+      root.setAttribute("data-theme", theme);
+    }
+    window.localStorage.setItem("planningtree.theme", theme);
+  }, [theme]);
+
+  // Escape key to exit fullscreen graph
+  useEffect(() => {
+    if (!isGraphFullscreen) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsGraphFullscreen(false);
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [isGraphFullscreen]);
+
 
   useEffect(() => {
     if (effectiveSelectedNodeId && effectiveSelectedNodeId !== selectedNodeId) {
@@ -354,17 +375,18 @@ export function App() {
 
   async function handleCreateProject() {
     await withErrorBoundary(async () => {
+      const normalizedName = newProjectName.trim();
+      if (!normalizedName) {
+        throw new Error("project name is required");
+      }
       if (!workspaceRoot.trim()) {
         throw new Error("workspace_root is required");
       }
-      if (!rootPrompt.trim()) {
-        throw new Error("root_prompt is required");
-      }
       const result = await api.createProject({
-        name: newProjectName,
+        name: normalizedName,
         workspace_root: workspaceRoot,
-        root_prompt: rootPrompt,
-        root_context: parseRootContextInput(rootContextInput),
+        root_prompt: normalizedName,
+        root_context: {},
       });
       setSelectedProjectId(result.project_id);
       await refreshProjects();
@@ -409,8 +431,8 @@ export function App() {
       const approved =
         typeof window !== "undefined" && typeof window.confirm === "function"
           ? window.confirm(
-              "This will replace current children. Previous tree remains in version history. Continue?"
-            )
+            "This will replace current children. Previous tree remains in version history. Continue?"
+          )
           : true;
       if (!approved) {
         return;
@@ -577,8 +599,21 @@ export function App() {
   return (
     <div className="workspace-page">
       <header className="topbar">
-        <h1>PlanningTree WS v1</h1>
+        <h1><span className="brand-name">PlanningTree</span><span className="brand-sub">WS v1</span></h1>
         <div className="inline-actions">
+          {/* Theme switcher */}
+          <div className="theme-switcher" title="Switch theme">
+            {THEMES.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className={`theme-swatch${theme === t.id ? " is-active" : ""}`}
+                title={t.label}
+                style={{ backgroundColor: t.swatch, color: t.swatch }}
+                onClick={() => setTheme(t.id)}
+              />
+            ))}
+          </div>
           <span data-testid="sse-status" className={`status-dot status-${sseStatus}`}>
             SSE: {sseStatus}
           </span>
@@ -597,9 +632,10 @@ export function App() {
           <label>
             Selected Project
             <select
-              value={selectedProjectId}
+              value={selectedProjectId || NEW_PROJECT_OPTION}
               onChange={(e) => {
-                const nextProjectId = e.target.value;
+                const nextProjectId =
+                  e.target.value === NEW_PROJECT_OPTION ? "" : e.target.value;
                 setSelectedProjectId(nextProjectId);
                 const match = projects.find((item) => item.project_id === nextProjectId);
                 if (match?.workspace_root) {
@@ -607,7 +643,7 @@ export function App() {
                 }
               }}
             >
-              <option value="">Select project</option>
+              <option value={NEW_PROJECT_OPTION}>+ New project</option>
               {projects.map((project) => (
                 <option key={project.project_id} value={project.project_id}>
                   {project.name}
@@ -615,54 +651,27 @@ export function App() {
               ))}
             </select>
           </label>
-          <label>
-            Selected Node
-            <select
-              value={effectiveSelectedNodeId ?? ""}
-              onChange={(e) => setSelectedNodeId(e.target.value || null)}
-              disabled={!nodes.length}
-            >
-              <option value="">Select node</option>
-              {nodes.map((node) => (
-                <option key={node.id} value={node.id}>
-                  {node.id}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            New Project Name
-            <input value={newProjectName} onChange={(e) => setNewProjectName(e.target.value)} />
-          </label>
-          <label>
-            Working Root
-            <input
-              value={workspaceRoot}
-              onChange={(e) => setWorkspaceRoot(e.target.value)}
-              placeholder="Absolute path"
-            />
-          </label>
-          <label>
-            Root Prompt
-            <input value={rootPrompt} onChange={(e) => setRootPrompt(e.target.value)} />
-          </label>
-          <label>
-            Root Context (JSON/text)
-            <input value={rootContextInput} onChange={(e) => setRootContextInput(e.target.value)} />
-          </label>
+          {isCreatingNewProject ? (
+            <label>
+              Project Name
+              <input value={newProjectName} onChange={(e) => setNewProjectName(e.target.value)} />
+            </label>
+          ) : null}
         </div>
         <div className="rack-actions">
-          <button onClick={handleCreateProject}>Create</button>
+          {isCreatingNewProject ? <button className="btn-primary" onClick={handleCreateProject}>Create Project</button> : null}
           <button onClick={handleCreateNode} disabled={!selectedProjectId || isCreatingNode || isPreviewMode}>
             {isCreatingNode ? "Creating..." : "Create Node"}
           </button>
           <button
+            className="btn-primary"
             onClick={() => void handlePlanGates()}
             disabled={!selectedProjectId || !selectedNode || planningNodeId !== null || isPreviewMode}
           >
             {planningNodeId ? "Planning..." : "Plan Gates"}
           </button>
           <button
+            className="btn-primary"
             onClick={() => void handleRunFirstGate()}
             disabled={!selectedProjectId || !selectedNode || isRunningGate || isPreviewMode}
           >
@@ -686,7 +695,7 @@ export function App() {
       </section>
 
       <main className="workspace-shell">
-        <section className="tree-panel">
+        <section className={`tree-panel${isGraphFullscreen ? " tree-panel--fullscreen" : ""}`}>
           <div className="tree-panel-header">
             <h2>Conversation Tree</h2>
             <div className="branch-chips">
@@ -696,9 +705,36 @@ export function App() {
                 </span>
               ))}
             </div>
-            <span className="nodes-pill">{nodes.length} nodes</span>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span className="nodes-pill">{nodes.length} nodes</span>
+              <button
+                type="button"
+                className="graph-fullscreen-btn"
+                title={isGraphFullscreen ? "Exit fullscreen (Esc)" : "Expand graph to fullscreen"}
+                aria-label={isGraphFullscreen ? "Exit fullscreen" : "Fullscreen"}
+                onClick={() => setIsGraphFullscreen((v) => !v)}
+              >
+                {isGraphFullscreen ? (
+                  /* collapse icon */
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <polyline points="4 14 10 14 10 20" />
+                    <polyline points="20 10 14 10 14 4" />
+                    <line x1="10" y1="14" x2="3" y2="21" />
+                    <line x1="21" y1="3" x2="14" y2="10" />
+                  </svg>
+                ) : (
+                  /* expand icon */
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <polyline points="15 3 21 3 21 9" />
+                    <polyline points="9 21 3 21 3 15" />
+                    <line x1="21" y1="3" x2="14" y2="10" />
+                    <line x1="3" y1="21" x2="10" y2="14" />
+                  </svg>
+                )}
+              </button>
+            </div>
           </div>
-          <div className="inline-actions" style={{ padding: "8px 14px", borderBottom: "1px solid #d8d2bf" }}>
+          <div className="panel-toolbar">
             <button type="button" onClick={() => setShowSuperseded((value) => !value)}>
               {showSuperseded ? "Hide superseded" : "Show superseded"}
             </button>
@@ -716,21 +752,13 @@ export function App() {
               }
             }}
             showSuperseded={showSuperseded}
-          />
-        </section>
-
-        <aside className="lens-panel">
-          <ContextLens snapshot={snapshot} />
-          <NodeDetailPanel
-            selectedNode={selectedNode}
-            currentNodeId={currentNodeId}
-            statusAlias={selectedStatusAlias}
-            hasActiveChildren={selectedNodeHasActiveChildren}
-            isPreviewMode={isPreviewMode}
+            isFullscreen={isGraphFullscreen}
+            snapshot={snapshot}
             splitWarnings={splitWarnings}
             splitLoadingMode={splitLoadingMode}
             isSavingPrompt={isSavingPrompt}
             planningNodeId={planningNodeId}
+            isPreviewMode={isPreviewMode}
             onSplitNode={async (mode, promptOverride) => {
               await handleSplit(mode, promptOverride);
             }}
@@ -741,15 +769,8 @@ export function App() {
             onSavePrompt={handleSaveNodePrompt}
             onRetrySplit={handleRetrySplit}
           />
-          <ReconfirmationPanel
-            reconfirmations={reconfirmations}
-            onSelectNode={(nodeId) => setSelectedNodeId(nodeId)}
-            onReplanNode={async (nodeId) => {
-              await handlePlanGates(nodeId);
-            }}
-            planningNodeId={planningNodeId}
-          />
-        </aside>
+        </section>
+
       </main>
 
       <VersionNavigator
@@ -760,6 +781,15 @@ export function App() {
         onPreviewVersion={handlePreviewVersion}
         onRestoreVersion={handleRestoreVersion}
         onReturnToLive={handleReturnToLive}
+      />
+
+      <ReconfirmationPanel
+        reconfirmations={reconfirmations}
+        onSelectNode={(nodeId) => setSelectedNodeId(nodeId)}
+        onReplanNode={async (nodeId) => {
+          await handlePlanGates(nodeId);
+        }}
+        planningNodeId={planningNodeId}
       />
 
       <section className="debug-grid">

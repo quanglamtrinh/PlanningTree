@@ -18,6 +18,10 @@
 ## One-command local dev (cross-platform)
 
 - `python scripts/dev.py`
+- default worker mode is `real_codex_cli` (LLM-enabled split)
+- default split source is `real`
+- dev scripts auto-resolve `codex` path and set `PLANNINGTREE_CODEX_CMD` for backend
+- to force deterministic worker: `python scripts/dev.py --worker-mode deterministic_stub`
 
 ## Environment variables
 
@@ -37,6 +41,8 @@
 - To inspect Walking Skeleton lineage metadata, open project `state.json` and check:
   - `tree_state.node_registry[*].split_metadata.ws_identity`
   - expected shape: `{ "epic_id": "...", "phase": "A|B|C|null" }`
+- WS v4.2 phase range:
+  - `phase` may be `A|B|C|D|E|null`
 - To inspect node naming metadata:
   - `tree_state.node_registry[*].hierarchical_number`
   - `tree_state.node_registry[*].short_title`
@@ -50,6 +56,19 @@
   - `versions/version_index.json`
   - `versions/v_*.json`
   - `active_version_id` points to current timeline head.
+- To inspect split drift diagnostics (latest split on that node):
+  - `tree_state.node_registry[*].split_metadata.drift_diagnostics`
+  - fields:
+    - `total_attempts`
+    - `drift_retry_count`
+    - `last_failed_criteria`
+    - `last_drift_reasons`
+    - `parent_chain_depth`
+    - `parent_chain_truncated`
+    - `failure_stage`
+- Common split warning/source codes in WS-05:
+  - warning codes: `drift_detected_retry_1`, `drift_detected_retry_2`, `fallback_drift_exhausted`, `parent_chain_truncated`
+  - split sources include: `real`, `deterministic_config`, `fallback_timeout`, `fallback_parse`, `fallback_schema`, `fallback_error`, `fallback_drift_exhausted`
 - Restore APIs:
   - `GET /v1/projects/{project_id}/versions`
   - `GET /v1/projects/{project_id}/versions/{version_id}/snapshot`

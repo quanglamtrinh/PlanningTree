@@ -1,0 +1,10 @@
+{
+  "enabledPlugins": {
+    "impeccable@impeccable": true
+  },
+  "permissions": {
+    "allow": [
+      "Bash(wc:*)"
+    ]
+  }
+}

@@ -16,11 +16,17 @@ class NodeTitlePlannerTests(unittest.TestCase):
                 {"node_key": "n1", "node_prompt": "anything", "node_type": "phase", "phase_key": "A"},
                 {"node_key": "n2", "node_prompt": "anything", "node_type": "phase", "phase_key": "B"},
                 {"node_key": "n3", "node_prompt": "anything", "node_type": "phase", "phase_key": "C"},
+                {"node_key": "n4", "node_prompt": "anything", "node_type": "phase", "phase_key": "D"},
+                {"node_key": "n5", "node_prompt": "anything", "node_type": "phase", "phase_key": "E"},
+                {"node_key": "n6", "node_prompt": "anything", "node_type": "phase", "phase_key": "Z"},
             ]
         )
         self.assertEqual(titles["n1"], "Fake/Walk")
         self.assertEqual(titles["n2"], "Real/Connect")
         self.assertEqual(titles["n3"], "Harden")
+        self.assertEqual(titles["n4"], "Refinement")
+        self.assertEqual(titles["n5"], "Polish")
+        self.assertEqual(titles["n6"], "Phase Z")
 
     @patch("backend.node_title_planner.subprocess.run")
     def test_real_mode_uses_payload_and_sanitizes(self, run_mock) -> None:

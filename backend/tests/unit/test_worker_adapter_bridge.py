@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import subprocess
 import unittest
+from unittest.mock import patch
 
 from backend.worker_adapter import WorkerAdapter
 
@@ -103,114 +105,98 @@ class PlannerFailure:
         }
 
 
-class SplitPlannerSuccess:
-    def plan(self, mode: str, task_context: dict) -> dict:
-        if mode == "walking_skeleton":
-            return {
-                "ok": True,
-                "split_source": "real",
-                "split_result": {
-                    "simplified_scope": "scope",
-                    "epics": [{"epic_id": "WS-01", "title": "Epic", "prompt": "Epic prompt"}],
-                    "phases_per_epic": {
-                        "WS-01": {
-                            "A": {"prompt": "A prompt", "definition_of_done": "A dod"},
-                            "B": {"prompt": "B prompt", "definition_of_done": "B dod"},
-                            "C": {"prompt": "C prompt", "definition_of_done": "C dod"},
-                        }
-                    },
-                    "what_this_proves": "proof",
-                    "explicitly_not_in_skeleton": [],
-                },
-                "split_warnings": [],
+class SplitPlannerOverride:
+    def __init__(
+        self,
+        generation_payloads: list[dict[str, object] | None],
+        judge_payloads: list[dict[str, object] | None],
+        *,
+        judge_schema_valid: bool = True,
+    ) -> None:
+        self._generation_payloads = list(generation_payloads)
+        self._judge_payloads = list(judge_payloads)
+        self.judge_schema_valid = judge_schema_valid
+
+    def build_generation_prompt(
+        self,
+        mode: str,
+        task_context: dict[str, object],
+        strictness: str = "standard",
+        retry_feedback: dict[str, object] | None = None,
+    ) -> str:
+        return f"GEN::{mode}::{strictness}"
+
+    def build_drift_evaluation_prompt(
+        self,
+        mode: str,
+        task_context: dict[str, object],
+        split_payload: dict[str, object],
+    ) -> str:
+        return f"JUDGE::{mode}"
+
+    def parse_generation_response(self, mode: str, raw_text: str) -> dict[str, object] | None:
+        if not self._generation_payloads:
+            return None
+        return self._generation_payloads.pop(0)
+
+    def parse_drift_evaluation_response(self, raw_text: str) -> dict[str, object] | None:
+        if not self._judge_payloads:
+            return None
+        return self._judge_payloads.pop(0)
+
+    def validate_drift_evaluation_schema(self, payload: dict[str, object]) -> bool:
+        return self.judge_schema_valid and isinstance(payload.get("is_drift"), bool)
+
+
+def _ws_generation_payload(epic_count: int = 2, phase_count: int = 3) -> dict[str, object]:
+    phase_template = [
+        {"prompt": "Phase A", "definition_of_done": "A dod"},
+        {"prompt": "Phase B", "definition_of_done": "B dod"},
+        {"prompt": "Phase C", "definition_of_done": "C dod"},
+        {"prompt": "Phase D", "definition_of_done": "D dod"},
+        {"prompt": "Phase E", "definition_of_done": "E dod"},
+    ]
+    epics = []
+    for idx in range(1, epic_count + 1):
+        epics.append(
+            {
+                "epic_id": f"WS-{idx:02d}",
+                "title": f"Epic {idx}",
+                "prompt": f"Epic prompt {idx}",
+                "phases": phase_template[:phase_count],
             }
-        return {
-            "ok": True,
-            "split_source": "real",
-            "split_result": {
-                "subtasks": [
-                    {
-                        "order": 1,
-                        "prompt": "Subtask 1",
-                        "risk_reason": "risk",
-                        "what_unblocks": "next",
-                    }
-                ],
-                "what_this_slice_enables": "enable",
-            },
-            "split_warnings": [],
-        }
+        )
+    return {
+        "simplified_scope": "scope",
+        "epics": epics,
+        "what_this_proves": "proof",
+        "explicitly_not_in_skeleton": [],
+    }
 
 
-class SplitPlannerTimeout:
-    def plan(self, mode: str, task_context: dict) -> dict:
-        return {
-            "ok": False,
-            "split_source": "fallback_timeout",
-            "split_warnings": [
-                {
-                    "code": "fallback_timeout",
-                    "message": "timed out",
-                    "recoverable": True,
-                    "action_hint": "retry_real_split",
-                }
-            ],
-        }
-
-
-class SplitPlannerWithValidHardening:
-    def plan(self, mode: str, task_context: dict) -> dict:
-        return {
-            "ok": True,
-            "split_source": "real",
-            "split_result": {
-                "simplified_scope": "scope",
-                "epics": [{"epic_id": "WS-01", "title": "Epic", "prompt": "Epic prompt"}],
-                "phases_per_epic": {
-                    "WS-01": {
-                        "A": {"prompt": "A prompt", "definition_of_done": "A dod"},
-                        "B": {"prompt": "B prompt", "definition_of_done": "B dod"},
-                        "C": {
-                            "prompt": "C prompt",
-                            "definition_of_done": "C dod",
-                            "hardening": ["retry/backoff"],
-                        },
-                    }
-                },
-                "what_this_proves": "proof",
-                "explicitly_not_in_skeleton": [],
-            },
-            "split_warnings": [],
-        }
-
-
-class SplitPlannerWithInvalidHardening:
-    def plan(self, mode: str, task_context: dict) -> dict:
-        return {
-            "ok": True,
-            "split_source": "real",
-            "split_result": {
-                "simplified_scope": "scope",
-                "epics": [{"epic_id": "WS-01", "title": "Epic", "prompt": "Epic prompt"}],
-                "phases_per_epic": {
-                    "WS-01": {
-                        "A": {"prompt": "A prompt", "definition_of_done": "A dod"},
-                        "B": {"prompt": "B prompt", "definition_of_done": "B dod"},
-                        "C": {
-                            "prompt": "C prompt",
-                            "definition_of_done": "C dod",
-                            "hardening": ["invalid_hardening_item"],
-                        },
-                    }
-                },
-                "what_this_proves": "proof",
-                "explicitly_not_in_skeleton": [],
-            },
-            "split_warnings": [],
-        }
+def _slice_generation_payload(subtask_count: int = 2) -> dict[str, object]:
+    subtasks = []
+    for idx in range(1, subtask_count + 1):
+        subtasks.append(
+            {
+                "order": idx,
+                "prompt": f"Subtask {idx}",
+                "risk_reason": "risk",
+                "what_unblocks": "next",
+            }
+        )
+    return {"subtasks": subtasks, "what_this_slice_enables": "enable"}
 
 
 class WorkerAdapterBridgeTests(unittest.TestCase):
+    def _ok_cli(self) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            args=["codex", "exec", "x"],
+            returncode=0,
+            stdout="{}",
+            stderr="",
+        )
+
     def test_run_gate_falls_back_to_legacy_run(self) -> None:
         worker = RunOnlyWorker()
         adapter = WorkerAdapter(mode="deterministic_stub", worker_override=worker)
@@ -303,33 +289,163 @@ class WorkerAdapterBridgeTests(unittest.TestCase):
         self.assertEqual(result["gate_plan"][0]["gate_id"], "GATE_01")
         self.assertIn("real_planner_parse_error", result["planning_warnings"])
 
-    def test_split_uses_real_planner_when_enabled(self) -> None:
+    @patch("backend.worker_adapter.subprocess.run")
+    def test_split_drift_then_pass_on_attempt_2(self, run_mock) -> None:
+        run_mock.return_value = self._ok_cli()
+        split_planner = SplitPlannerOverride(
+            generation_payloads=[_ws_generation_payload(), _ws_generation_payload()],
+            judge_payloads=[
+                {
+                    "is_drift": True,
+                    "failed_criteria": ["epic_scope_separation"],
+                    "reasons": ["epics overlap on payment adapter"],
+                    "offending_items": ["Epic 1", "Epic 2"],
+                },
+                {
+                    "is_drift": False,
+                    "failed_criteria": [],
+                    "reasons": [],
+                    "offending_items": [],
+                },
+            ],
+        )
         adapter = WorkerAdapter(
             mode="real_codex_cli",
             split_source="real",
-            split_planner_override=SplitPlannerSuccess(),
+            split_planner_override=split_planner,
         )
-        result = adapter.split_node(
-            {
-                "split_mode": "walking_skeleton",
-                "current_node_prompt": "Build checkout",
-            }
-        )
+        result = adapter.split_node({"split_mode": "walking_skeleton", "current_node_prompt": "Build checkout"})
         self.assertEqual(result["split_source"], "real")
-        self.assertTrue(result["split_result"]["epics"])
+        self.assertIn("drift_diagnostics", result)
+        self.assertEqual(result["drift_diagnostics"]["drift_retry_count"], 1)
+        warning_codes = [item.get("code") for item in result["split_warnings"] if isinstance(item, dict)]
+        self.assertIn("drift_detected_retry_1", warning_codes)
 
-    def test_split_falls_back_to_deterministic_on_timeout(self) -> None:
+    @patch("backend.worker_adapter.subprocess.run")
+    def test_split_drift_exhausted_falls_back(self, run_mock) -> None:
+        run_mock.return_value = self._ok_cli()
+        split_planner = SplitPlannerOverride(
+            generation_payloads=[_ws_generation_payload(), _ws_generation_payload(), _ws_generation_payload()],
+            judge_payloads=[
+                {"is_drift": True, "failed_criteria": ["scope_containment"], "reasons": ["r1"], "offending_items": ["i1"]},
+                {"is_drift": True, "failed_criteria": ["scope_containment"], "reasons": ["r2"], "offending_items": ["i2"]},
+                {"is_drift": True, "failed_criteria": ["scope_containment"], "reasons": ["r3"], "offending_items": ["i3"]},
+            ],
+        )
         adapter = WorkerAdapter(
             mode="real_codex_cli",
             split_source="real",
-            split_planner_override=SplitPlannerTimeout(),
+            split_planner_override=split_planner,
         )
-        result = adapter.split_node(
-            {
-                "split_mode": "slice",
-                "current_node_prompt": "Build checkout",
-            }
+        result = adapter.split_node({"split_mode": "walking_skeleton", "current_node_prompt": "Build checkout"})
+        self.assertEqual(result["split_source"], "fallback_drift_exhausted")
+        self.assertEqual(len(result["split_result"]["epics"]), 2)
+        warning_codes = [item.get("code") for item in result["split_warnings"] if isinstance(item, dict)]
+        self.assertIn("fallback_drift_exhausted", warning_codes)
+
+    @patch("backend.worker_adapter.subprocess.run")
+    def test_generator_parse_fail_maps_to_fallback_parse_with_stage_generator(self, run_mock) -> None:
+        run_mock.return_value = self._ok_cli()
+        split_planner = SplitPlannerOverride(generation_payloads=[None], judge_payloads=[])
+        adapter = WorkerAdapter(
+            mode="real_codex_cli",
+            split_source="real",
+            split_planner_override=split_planner,
         )
+        result = adapter.split_node({"split_mode": "slice", "current_node_prompt": "Build checkout"})
+        self.assertEqual(result["split_source"], "fallback_parse")
+        self.assertEqual(result["drift_diagnostics"]["failure_stage"], "generator")
+
+    @patch("backend.worker_adapter.subprocess.run")
+    def test_judge_parse_fail_maps_to_fallback_parse_with_stage_judge(self, run_mock) -> None:
+        run_mock.return_value = self._ok_cli()
+        split_planner = SplitPlannerOverride(
+            generation_payloads=[_slice_generation_payload(2)],
+            judge_payloads=[None],
+        )
+        adapter = WorkerAdapter(
+            mode="real_codex_cli",
+            split_source="real",
+            split_planner_override=split_planner,
+        )
+        result = adapter.split_node({"split_mode": "slice", "current_node_prompt": "Build checkout"})
+        self.assertEqual(result["split_source"], "fallback_parse")
+        self.assertEqual(result["drift_diagnostics"]["failure_stage"], "judge")
+
+    @patch("backend.worker_adapter.subprocess.run")
+    def test_ws_generation_4_epics_falls_back_schema(self, run_mock) -> None:
+        run_mock.return_value = self._ok_cli()
+        split_planner = SplitPlannerOverride(
+            generation_payloads=[_ws_generation_payload(epic_count=4, phase_count=2)],
+            judge_payloads=[],
+        )
+        adapter = WorkerAdapter(
+            mode="real_codex_cli",
+            split_source="real",
+            split_planner_override=split_planner,
+        )
+        result = adapter.split_node({"split_mode": "walking_skeleton", "current_node_prompt": "Build checkout"})
+        self.assertEqual(result["split_source"], "fallback_schema")
+
+    @patch("backend.worker_adapter.subprocess.run")
+    def test_ws_generation_1_phase_falls_back_schema(self, run_mock) -> None:
+        run_mock.return_value = self._ok_cli()
+        split_planner = SplitPlannerOverride(
+            generation_payloads=[_ws_generation_payload(epic_count=1, phase_count=1)],
+            judge_payloads=[],
+        )
+        adapter = WorkerAdapter(
+            mode="real_codex_cli",
+            split_source="real",
+            split_planner_override=split_planner,
+        )
+        result = adapter.split_node({"split_mode": "walking_skeleton", "current_node_prompt": "Build checkout"})
+        self.assertEqual(result["split_source"], "fallback_schema")
+
+    @patch("backend.worker_adapter.subprocess.run")
+    def test_slice_generation_11_subtasks_falls_back_schema(self, run_mock) -> None:
+        run_mock.return_value = self._ok_cli()
+        split_planner = SplitPlannerOverride(
+            generation_payloads=[_slice_generation_payload(subtask_count=11)],
+            judge_payloads=[],
+        )
+        adapter = WorkerAdapter(
+            mode="real_codex_cli",
+            split_source="real",
+            split_planner_override=split_planner,
+        )
+        result = adapter.split_node({"split_mode": "slice", "current_node_prompt": "Build checkout"})
+        self.assertEqual(result["split_source"], "fallback_schema")
+
+    @patch("backend.worker_adapter.subprocess.run")
+    def test_ws_phase_list_is_mapped_to_a_to_e(self, run_mock) -> None:
+        run_mock.return_value = self._ok_cli()
+        split_planner = SplitPlannerOverride(
+            generation_payloads=[_ws_generation_payload(epic_count=1, phase_count=5)],
+            judge_payloads=[
+                {"is_drift": False, "failed_criteria": [], "reasons": [], "offending_items": []}
+            ],
+        )
+        adapter = WorkerAdapter(
+            mode="real_codex_cli",
+            split_source="real",
+            split_planner_override=split_planner,
+        )
+        result = adapter.split_node({"split_mode": "walking_skeleton", "current_node_prompt": "Build checkout"})
+        self.assertEqual(result["split_source"], "real")
+        phase_keys = set(result["split_result"]["phases_per_epic"]["WS-01"].keys())
+        self.assertEqual(phase_keys, {"A", "B", "C", "D", "E"})
+
+    @patch("backend.worker_adapter.subprocess.run")
+    def test_split_timeout_falls_back_to_deterministic(self, run_mock) -> None:
+        run_mock.side_effect = subprocess.TimeoutExpired(cmd="codex", timeout=60)
+        split_planner = SplitPlannerOverride(generation_payloads=[], judge_payloads=[])
+        adapter = WorkerAdapter(
+            mode="real_codex_cli",
+            split_source="real",
+            split_planner_override=split_planner,
+        )
+        result = adapter.split_node({"split_mode": "slice", "current_node_prompt": "Build checkout"})
         self.assertEqual(result["split_source"], "fallback_timeout")
         self.assertEqual(len(result["split_result"]["subtasks"]), 2)
 
@@ -348,36 +464,6 @@ class WorkerAdapterBridgeTests(unittest.TestCase):
         self.assertEqual(len(result["split_result"]["subtasks"]), 2)
         self.assertEqual(result["split_result"]["subtasks"][0]["order"], 1)
         self.assertEqual(result["split_result"]["subtasks"][1]["order"], 2)
-
-    def test_split_accepts_phase_c_hardening_subset(self) -> None:
-        adapter = WorkerAdapter(
-            mode="real_codex_cli",
-            split_source="real",
-            split_planner_override=SplitPlannerWithValidHardening(),
-        )
-        result = adapter.split_node(
-            {
-                "split_mode": "walking_skeleton",
-                "current_node_prompt": "Build checkout",
-            }
-        )
-        self.assertEqual(result["split_source"], "real")
-        phases = result["split_result"]["phases_per_epic"]["WS-01"]
-        self.assertEqual(phases["C"]["hardening"], ["retry/backoff"])
-
-    def test_split_rejects_invalid_phase_c_hardening_item(self) -> None:
-        adapter = WorkerAdapter(
-            mode="real_codex_cli",
-            split_source="real",
-            split_planner_override=SplitPlannerWithInvalidHardening(),
-        )
-        result = adapter.split_node(
-            {
-                "split_mode": "walking_skeleton",
-                "current_node_prompt": "Build checkout",
-            }
-        )
-        self.assertEqual(result["split_source"], "fallback_schema")
 
 
 if __name__ == "__main__":

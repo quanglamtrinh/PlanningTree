@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import subprocess
 from typing import Any, Protocol
 
 from .codex_planner import RealCodexPlanner
@@ -28,6 +29,7 @@ class WorkerAdapter:
         "fallback_parse",
         "fallback_schema",
         "fallback_error",
+        "fallback_drift_exhausted",
     }
     ALLOWED_PHASE_C_HARDENING = {
         "retry/backoff",
@@ -36,6 +38,7 @@ class WorkerAdapter:
         "idempotency basics",
         "basic failure recovery",
     }
+    PHASE_KEYS = ["A", "B", "C", "D", "E"]
 
     def __init__(
         self,
@@ -57,6 +60,7 @@ class WorkerAdapter:
         self.plan_timeout_sec = max(1, int(plan_timeout_sec))
         self.split_source = self._normalize_split_source(split_source)
         self.split_timeout_sec = max(1, int(split_timeout_sec))
+        self.codex_cmd = codex_cmd
         self.split_soft_ws_epics = max(1, int(split_soft_ws_epics))
         self.split_soft_slice_subtasks = max(1, int(split_soft_slice_subtasks))
         self.split_hard_limit = max(2, int(split_hard_limit))
@@ -400,89 +404,107 @@ class WorkerAdapter:
                 )
         return normalized
 
-    def _validate_ws_result(
-        self, payload: dict[str, Any]
-    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        warnings: list[dict[str, Any]] = []
+    # split pipeline helpers are defined below.
+    def _normalize_ws_phase(self, phase_info: Any) -> dict[str, Any] | None:
+        if not isinstance(phase_info, dict):
+            return None
+        prompt = str(phase_info.get("prompt", "")).strip()
+        if not prompt:
+            return None
+        normalized_phase: dict[str, Any] = {
+            "prompt": prompt,
+            "definition_of_done": str(phase_info.get("definition_of_done", "")).strip(),
+        }
+        hardening = phase_info.get("hardening")
+        if hardening is not None:
+            if not isinstance(hardening, list):
+                raise ValueError("walking_skeleton phase hardening must be list")
+            normalized_hardening: list[str] = []
+            for item in hardening:
+                if not isinstance(item, str):
+                    raise ValueError("walking_skeleton phase hardening contains non-string item")
+                normalized_item = item.strip()
+                if not normalized_item:
+                    continue
+                if normalized_item not in self.ALLOWED_PHASE_C_HARDENING:
+                    raise ValueError(
+                        f"walking_skeleton phase hardening has unsupported item: {normalized_item}"
+                    )
+                normalized_hardening.append(normalized_item)
+            if normalized_hardening:
+                normalized_phase["hardening"] = normalized_hardening
+        return normalized_phase
+
+    def _phase_list_from_payload(
+        self,
+        epic: dict[str, Any],
+        phases_raw: dict[str, Any],
+        epic_id: str,
+    ) -> list[dict[str, Any]]:
+        if isinstance(epic.get("phases"), list):
+            candidates = epic.get("phases", [])
+        else:
+            legacy_entry = phases_raw.get(epic_id)
+            if isinstance(legacy_entry, list):
+                candidates = legacy_entry
+            elif isinstance(legacy_entry, dict):
+                ordered_keys = [key for key in self.PHASE_KEYS if key in legacy_entry]
+                ordered_keys.extend(
+                    key
+                    for key in legacy_entry.keys()
+                    if isinstance(key, str) and key not in ordered_keys
+                )
+                candidates = [legacy_entry.get(key) for key in ordered_keys]
+            else:
+                candidates = []
+
+        normalized: list[dict[str, Any]] = []
+        for item in candidates:
+            phase = self._normalize_ws_phase(item)
+            if phase is not None:
+                normalized.append(phase)
+        return normalized
+
+    def _normalize_ws_result(self, payload: dict[str, Any]) -> dict[str, Any]:
         simplified_scope = str(payload.get("simplified_scope", "")).strip()
         if not simplified_scope:
             raise ValueError("walking_skeleton.simplified_scope is required")
         epics_raw = payload.get("epics")
-        phases_raw = payload.get("phases_per_epic")
         if not isinstance(epics_raw, list) or not epics_raw:
             raise ValueError("walking_skeleton.epics must be a non-empty list")
+        phases_raw = payload.get("phases_per_epic")
         if not isinstance(phases_raw, dict):
-            raise ValueError("walking_skeleton.phases_per_epic must be an object")
+            phases_raw = {}
 
         normalized_epics: list[dict[str, Any]] = []
-        for idx, epic in enumerate(epics_raw, start=1):
-            if isinstance(epic, dict):
-                epic_id = str(epic.get("epic_id", "")).strip() or f"WS-{idx:02d}"
-                title = str(epic.get("title", epic_id)).strip() or epic_id
-                prompt = str(epic.get("prompt", title)).strip()
-            else:
-                epic_id = f"WS-{idx:02d}"
-                title = str(epic).strip() or epic_id
-                prompt = title
+        normalized_phases: dict[str, dict[str, Any]] = {}
+        for idx, epic_item in enumerate(epics_raw, start=1):
+            if not isinstance(epic_item, dict):
+                continue
+            epic_id = str(epic_item.get("epic_id", "")).strip() or f"WS-{idx:02d}"
+            title = str(epic_item.get("title", "")).strip() or epic_id
+            prompt = str(epic_item.get("prompt", "")).strip() or title
             if not prompt:
                 raise ValueError("walking_skeleton epic prompt must be non-empty")
-            normalized_epics.append({"epic_id": epic_id, "title": title, "prompt": prompt})
 
-        if len(normalized_epics) > self.split_hard_limit:
-            normalized_epics = normalized_epics[: self.split_hard_limit]
-            warnings.append(
-                self._warning(
-                    code="truncated_hard_limit",
-                    message="Epic count exceeded hard limit and was truncated.",
-                    recoverable=False,
-                    action_hint="edit_prompt_then_retry",
+            phase_list = self._phase_list_from_payload(epic_item, phases_raw, epic_id)
+            phase_map: dict[str, Any] = {}
+            for phase_index, phase in enumerate(phase_list, start=1):
+                key = (
+                    self.PHASE_KEYS[phase_index - 1]
+                    if phase_index - 1 < len(self.PHASE_KEYS)
+                    else f"EXTRA_{phase_index}"
                 )
-            )
+                phase_map[key] = phase
+            normalized_epics.append({"epic_id": epic_id, "title": title, "prompt": prompt})
+            normalized_phases[epic_id] = phase_map
 
-        normalized_phases: dict[str, Any] = {}
-        for epic in normalized_epics:
-            epic_id = epic["epic_id"]
-            phase_set = phases_raw.get(epic_id)
-            if not isinstance(phase_set, dict):
-                raise ValueError(f"walking_skeleton phases missing for {epic_id}")
-            normalized_entry: dict[str, Any] = {}
-            for phase in ["A", "B", "C"]:
-                phase_info = phase_set.get(phase)
-                if not isinstance(phase_info, dict):
-                    raise ValueError(f"walking_skeleton phase {phase} for {epic_id} must be object")
-                phase_prompt = str(phase_info.get("prompt", "")).strip()
-                if not phase_prompt:
-                    raise ValueError(f"walking_skeleton phase {phase} prompt missing for {epic_id}")
-                normalized_phase: dict[str, Any] = {
-                    "prompt": phase_prompt,
-                    "definition_of_done": str(phase_info.get("definition_of_done", "")).strip(),
-                }
-                if phase == "C" and "hardening" in phase_info:
-                    hardening = phase_info.get("hardening")
-                    if not isinstance(hardening, list):
-                        raise ValueError(f"walking_skeleton phase C hardening for {epic_id} must be list")
-                    normalized_hardening: list[str] = []
-                    for item in hardening:
-                        if not isinstance(item, str):
-                            raise ValueError(
-                                f"walking_skeleton phase C hardening for {epic_id} contains non-string item"
-                            )
-                        normalized_item = item.strip()
-                        if not normalized_item:
-                            continue
-                        if normalized_item not in self.ALLOWED_PHASE_C_HARDENING:
-                            raise ValueError(
-                                f"walking_skeleton phase C hardening for {epic_id} has unsupported item: {normalized_item}"
-                            )
-                        normalized_hardening.append(normalized_item)
-                    normalized_phase["hardening"] = normalized_hardening
-                normalized_entry[phase] = normalized_phase
-            normalized_phases[epic_id] = normalized_entry
-
+        if not normalized_epics:
+            raise ValueError("walking_skeleton requires at least one valid epic")
         not_in_scope = payload.get("explicitly_not_in_skeleton", [])
         if not isinstance(not_in_scope, list):
             not_in_scope = []
-        normalized_result = {
+        return {
             "simplified_scope": simplified_scope,
             "epics": normalized_epics,
             "phases_per_epic": normalized_phases,
@@ -493,12 +515,8 @@ class WorkerAdapter:
                 if isinstance(item, str) and item.strip()
             ],
         }
-        return normalized_result, warnings
 
-    def _validate_slice_result(
-        self, payload: dict[str, Any]
-    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        warnings: list[dict[str, Any]] = []
+    def _normalize_slice_result(self, payload: dict[str, Any]) -> dict[str, Any]:
         subtasks_raw = payload.get("subtasks")
         if not isinstance(subtasks_raw, list) or not subtasks_raw:
             raise ValueError("slice.subtasks must be a non-empty list")
@@ -522,36 +540,286 @@ class WorkerAdapter:
                     "what_unblocks": str(item.get("what_unblocks", "")).strip(),
                 }
             )
-
         if not normalized_subtasks:
             raise ValueError("slice.subtasks has no valid prompt entries")
         normalized_subtasks = sorted(normalized_subtasks, key=lambda item: item["order"])
         for idx, item in enumerate(normalized_subtasks, start=1):
             item["order"] = idx
-
-        if len(normalized_subtasks) > self.split_hard_limit:
-            normalized_subtasks = normalized_subtasks[: self.split_hard_limit]
-            warnings.append(
-                self._warning(
-                    code="truncated_hard_limit",
-                    message="Subtask count exceeded hard limit and was truncated.",
-                    recoverable=False,
-                    action_hint="edit_prompt_then_retry",
-                )
-            )
-
-        normalized = {
+        return {
             "subtasks": normalized_subtasks,
             "what_this_slice_enables": str(payload.get("what_this_slice_enables", "")).strip(),
         }
-        return normalized, warnings
 
-    def _normalize_split_payload(
-        self, mode: str, payload: dict[str, Any]
-    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    def _normalize_split_payload(self, mode: str, payload: dict[str, Any]) -> dict[str, Any]:
         if mode == "walking_skeleton":
-            return self._validate_ws_result(payload)
-        return self._validate_slice_result(payload)
+            return self._normalize_ws_result(payload)
+        return self._normalize_slice_result(payload)
+
+    def _validate_mode_limits(self, mode: str, normalized_payload: dict[str, Any]) -> None:
+        if mode == "walking_skeleton":
+            epics = normalized_payload.get("epics", [])
+            if not isinstance(epics, list) or not (1 <= len(epics) <= 3):
+                raise ValueError("walking_skeleton epics must be within 1..3")
+            phases_per_epic = normalized_payload.get("phases_per_epic", {})
+            if not isinstance(phases_per_epic, dict):
+                raise ValueError("walking_skeleton phases_per_epic must be an object")
+            for epic in epics:
+                if not isinstance(epic, dict):
+                    raise ValueError("walking_skeleton epic item must be object")
+                epic_id = str(epic.get("epic_id", "")).strip()
+                if not epic_id:
+                    raise ValueError("walking_skeleton epic_id must be non-empty")
+                phase_set = phases_per_epic.get(epic_id)
+                if not isinstance(phase_set, dict):
+                    raise ValueError(f"walking_skeleton phases missing for {epic_id}")
+                if any(key not in self.PHASE_KEYS for key in phase_set.keys()):
+                    raise ValueError(f"walking_skeleton phases for {epic_id} contain unsupported keys")
+                if not (2 <= len(phase_set) <= 5):
+                    raise ValueError(f"walking_skeleton phases count for {epic_id} must be within 2..5")
+        else:
+            subtasks = normalized_payload.get("subtasks", [])
+            if not isinstance(subtasks, list) or not (2 <= len(subtasks) <= 10):
+                raise ValueError("slice subtasks must be within 2..10")
+
+    def _run_split_codex_call(self, prompt: str, stage: str) -> dict[str, Any]:
+        try:
+            result = subprocess.run(
+                [self.codex_cmd, "exec", prompt],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=self.split_timeout_sec,
+            )
+        except subprocess.TimeoutExpired:
+            return {
+                "ok": False,
+                "split_source": "fallback_timeout",
+                "warning": self._warning(
+                    code="fallback_timeout",
+                    message=f"{stage} timed out; deterministic fallback applied.",
+                    recoverable=True,
+                    action_hint="retry_real_split",
+                ),
+            }
+        except FileNotFoundError:
+            return {
+                "ok": False,
+                "split_source": "fallback_error",
+                "warning": self._warning(
+                    code="fallback_error",
+                    message=f"{stage} failed because Codex CLI was not found.",
+                    recoverable=False,
+                    action_hint="edit_prompt_then_retry",
+                ),
+            }
+        except Exception:
+            return {
+                "ok": False,
+                "split_source": "fallback_error",
+                "warning": self._warning(
+                    code="fallback_error",
+                    message=f"{stage} failed due to unexpected split execution error.",
+                    recoverable=True,
+                    action_hint="retry_real_split",
+                ),
+            }
+        return {"ok": True, "stdout": result.stdout or "", "returncode": result.returncode}
+
+    def _evaluate_split_drift(
+        self,
+        mode: str,
+        task_context: dict[str, Any],
+        split_payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        planner = self._split_planner()
+        prompt = planner.build_drift_evaluation_prompt(
+            mode=mode,
+            task_context=task_context,
+            split_payload=split_payload,
+        )
+        call = self._run_split_codex_call(prompt, stage="drift_evaluation")
+        if not call.get("ok"):
+            return {
+                "ok": False,
+                "split_source": call["split_source"],
+                "failure_stage": "judge",
+                "split_warnings": [call["warning"]] if call.get("warning") else [],
+            }
+        parsed = planner.parse_drift_evaluation_response(call.get("stdout", ""))
+        if parsed is None:
+            return {
+                "ok": False,
+                "split_source": "fallback_parse",
+                "failure_stage": "judge",
+                "split_warnings": [
+                    self._warning(
+                        code="fallback_parse",
+                        message="Drift evaluation output could not be parsed; deterministic fallback applied.",
+                        recoverable=True,
+                        action_hint="retry_real_split",
+                    )
+                ],
+            }
+        if not planner.validate_drift_evaluation_schema(parsed):
+            return {
+                "ok": False,
+                "split_source": "fallback_parse",
+                "failure_stage": "judge",
+                "split_warnings": [
+                    self._warning(
+                        code="fallback_parse",
+                        message="Drift evaluation schema is invalid; deterministic fallback applied.",
+                        recoverable=True,
+                        action_hint="retry_real_split",
+                    )
+                ],
+            }
+        return {"ok": True, "evaluation": parsed}
+
+    def _fallback_split_response(
+        self,
+        mode: str,
+        task_context: dict[str, Any],
+        split_source: str,
+        split_warnings: list[dict[str, Any]],
+        drift_diagnostics: dict[str, Any],
+    ) -> dict[str, Any]:
+        deterministic = self._deterministic_split_result(mode, task_context)
+        source = split_source if split_source in self.ALLOWED_SPLIT_SOURCES else "fallback_error"
+        return {
+            "split_source": source,
+            "split_result": deterministic["split_result"],
+            "split_warnings": split_warnings,
+            "drift_diagnostics": drift_diagnostics,
+        }
+
+    def _real_split_with_drift(self, mode: str, task_context: dict[str, Any]) -> dict[str, Any]:
+        planner = self._split_planner()
+        strictness_order = ["standard", "guided", "strict"]
+        warnings: list[dict[str, Any]] = []
+        retry_feedback: dict[str, Any] | None = None
+        diagnostics: dict[str, Any] = {
+            "total_attempts": 0,
+            "drift_retry_count": 0,
+            "last_failed_criteria": [],
+            "last_drift_reasons": [],
+            "parent_chain_depth": int(task_context.get("parent_chain_depth", 0)),
+            "parent_chain_truncated": bool(task_context.get("parent_chain_truncated", False)),
+            "failure_stage": None,
+        }
+        for attempt, strictness in enumerate(strictness_order, start=1):
+            diagnostics["total_attempts"] = attempt
+            generation_prompt = planner.build_generation_prompt(
+                mode=mode,
+                task_context=task_context,
+                strictness=strictness,
+                retry_feedback=retry_feedback,
+            )
+            call = self._run_split_codex_call(generation_prompt, stage="split_generation")
+            if not call.get("ok"):
+                diagnostics["failure_stage"] = "generator"
+                if call.get("warning"):
+                    warnings.append(call["warning"])
+                return self._fallback_split_response(
+                    mode,
+                    task_context,
+                    split_source=call["split_source"],
+                    split_warnings=warnings,
+                    drift_diagnostics=diagnostics,
+                )
+            parsed_generation = planner.parse_generation_response(mode, call.get("stdout", ""))
+            if not isinstance(parsed_generation, dict):
+                diagnostics["failure_stage"] = "generator"
+                warnings.append(
+                    self._warning(
+                        code="fallback_parse",
+                        message="Split generation output could not be parsed; deterministic fallback applied.",
+                        recoverable=True,
+                        action_hint="retry_real_split",
+                    )
+                )
+                return self._fallback_split_response(
+                    mode,
+                    task_context,
+                    split_source="fallback_parse",
+                    split_warnings=warnings,
+                    drift_diagnostics=diagnostics,
+                )
+            try:
+                normalized_payload = self._normalize_split_payload(mode, parsed_generation)
+                self._validate_mode_limits(mode, normalized_payload)
+            except ValueError:
+                diagnostics["failure_stage"] = "generator"
+                warnings.append(
+                    self._warning(
+                        code="fallback_schema",
+                        message="Split generation schema/limits are invalid; deterministic fallback applied.",
+                        recoverable=True,
+                        action_hint="retry_real_split",
+                    )
+                )
+                return self._fallback_split_response(
+                    mode,
+                    task_context,
+                    split_source="fallback_schema",
+                    split_warnings=warnings,
+                    drift_diagnostics=diagnostics,
+                )
+
+            drift_result = self._evaluate_split_drift(mode, task_context, normalized_payload)
+            if not drift_result.get("ok"):
+                diagnostics["failure_stage"] = drift_result.get("failure_stage")
+                warnings.extend(self._normalize_split_warnings(drift_result.get("split_warnings", [])))
+                return self._fallback_split_response(
+                    mode,
+                    task_context,
+                    split_source=str(drift_result.get("split_source", "fallback_parse")),
+                    split_warnings=warnings,
+                    drift_diagnostics=diagnostics,
+                )
+
+            evaluation = drift_result["evaluation"]
+            if not bool(evaluation.get("is_drift", False)):
+                diagnostics["drift_retry_count"] = max(0, attempt - 1)
+                diagnostics["failure_stage"] = None
+                return {
+                    "split_source": "real",
+                    "split_result": normalized_payload,
+                    "split_warnings": warnings,
+                    "drift_diagnostics": diagnostics,
+                }
+
+            diagnostics["last_failed_criteria"] = list(evaluation.get("failed_criteria", []))
+            diagnostics["last_drift_reasons"] = list(evaluation.get("reasons", []))
+            if attempt < len(strictness_order):
+                warnings.append(
+                    self._warning(
+                        code=f"drift_detected_retry_{attempt}",
+                        message=f"Split drift detected; retrying with stricter prompt (attempt {attempt + 1}).",
+                        recoverable=True,
+                        action_hint="retry_real_split",
+                    )
+                )
+                retry_feedback = evaluation
+                continue
+
+        diagnostics["drift_retry_count"] = 2
+        diagnostics["failure_stage"] = None
+        warnings.append(
+            self._warning(
+                code="fallback_drift_exhausted",
+                message="Split drift persisted after retries; deterministic fallback applied.",
+                recoverable=True,
+                action_hint="edit_prompt_then_retry",
+            )
+        )
+        return self._fallback_split_response(
+            mode,
+            task_context,
+            split_source="fallback_drift_exhausted",
+            split_warnings=warnings,
+            drift_diagnostics=diagnostics,
+        )
 
     def split_node(self, task_context: dict[str, Any]) -> dict[str, Any]:
         mode = str(task_context.get("split_mode", "")).strip().lower()
@@ -560,7 +828,6 @@ class WorkerAdapter:
 
         if self.mode == "deterministic_stub" or self.split_source != "real":
             deterministic = self._deterministic_split_result(mode, task_context)
-            source = "deterministic_config"
             warnings: list[dict[str, Any]] = []
             if self.mode == "deterministic_stub" and self.split_source == "real":
                 warnings.append(
@@ -572,88 +839,20 @@ class WorkerAdapter:
                     )
                 )
             return {
-                "split_source": source,
+                "split_source": "deterministic_config",
                 "split_result": deterministic["split_result"],
                 "split_warnings": warnings,
+                "drift_diagnostics": {
+                    "total_attempts": 0,
+                    "drift_retry_count": 0,
+                    "last_failed_criteria": [],
+                    "last_drift_reasons": [],
+                    "parent_chain_depth": int(task_context.get("parent_chain_depth", 0)),
+                    "parent_chain_truncated": bool(task_context.get("parent_chain_truncated", False)),
+                    "failure_stage": None,
+                },
             }
-
-        planner_result = self._split_planner().plan(mode=mode, task_context=task_context)
-        if not isinstance(planner_result, dict):
-            deterministic = self._deterministic_split_result(mode, task_context)
-            return {
-                "split_source": "fallback_error",
-                "split_result": deterministic["split_result"],
-                "split_warnings": [
-                    self._warning(
-                        code="fallback_error",
-                        message="Unexpected planner response; deterministic fallback applied.",
-                        recoverable=True,
-                        action_hint="retry_real_split",
-                    )
-                ],
-            }
-
-        if not bool(planner_result.get("ok")):
-            source = str(planner_result.get("split_source", "fallback_error"))
-            if source not in self.ALLOWED_SPLIT_SOURCES:
-                source = "fallback_error"
-            deterministic = self._deterministic_split_result(mode, task_context)
-            planner_warnings = self._normalize_split_warnings(planner_result.get("split_warnings", []))
-            if not planner_warnings:
-                planner_warnings = [
-                    self._warning(
-                        code=source,
-                        message="Real split failed; deterministic fallback applied.",
-                        recoverable=True,
-                        action_hint="retry_real_split",
-                    )
-                ]
-            return {
-                "split_source": source,
-                "split_result": deterministic["split_result"],
-                "split_warnings": planner_warnings,
-            }
-
-        raw_payload = planner_result.get("split_result")
-        if not isinstance(raw_payload, dict):
-            deterministic = self._deterministic_split_result(mode, task_context)
-            return {
-                "split_source": "fallback_schema",
-                "split_result": deterministic["split_result"],
-                "split_warnings": [
-                    self._warning(
-                        code="fallback_schema",
-                        message="Real split payload was not an object; deterministic fallback applied.",
-                        recoverable=True,
-                        action_hint="retry_real_split",
-                    )
-                ],
-            }
-
-        try:
-            normalized_result, normalization_warnings = self._normalize_split_payload(mode, raw_payload)
-        except ValueError:
-            deterministic = self._deterministic_split_result(mode, task_context)
-            return {
-                "split_source": "fallback_schema",
-                "split_result": deterministic["split_result"],
-                "split_warnings": [
-                    self._warning(
-                        code="fallback_schema",
-                        message="Real split schema was invalid; deterministic fallback applied.",
-                        recoverable=True,
-                        action_hint="retry_real_split",
-                    )
-                ],
-            }
-
-        warnings = self._normalize_split_warnings(planner_result.get("split_warnings", []))
-        warnings.extend(normalization_warnings)
-        return {
-            "split_source": "real",
-            "split_result": normalized_result,
-            "split_warnings": warnings,
-        }
+        return self._real_split_with_drift(mode, task_context)
 
     def run_gate(self, task_context: dict[str, Any]) -> dict[str, Any]:
         worker = self._worker()

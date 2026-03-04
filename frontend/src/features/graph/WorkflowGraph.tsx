@@ -1,9 +1,12 @@
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ReactDOM from "react-dom";
+
 import ReactFlow, {
   Background,
   Controls,
   Handle,
   MarkerType,
+  Panel,
   Position,
   useNodesInitialized,
   useReactFlow,
@@ -13,7 +16,24 @@ import ReactFlow, {
 } from "reactflow";
 import "reactflow/dist/style.css";
 
-import type { NodeRecord } from "../../contracts";
+import type { NodeRecord, Snapshot, SplitWarning } from "../../contracts";
+
+/** Read a CSS custom property from :root and re-read whenever the theme changes. */
+function useCssVar(property: string, fallback: string): string {
+  const [value, setValue] = useState(() => {
+    const v = getComputedStyle(document.documentElement).getPropertyValue(property).trim();
+    return v || fallback;
+  });
+  useEffect(() => {
+    const observer = new MutationObserver(() => {
+      const v = getComputedStyle(document.documentElement).getPropertyValue(property).trim();
+      setValue(v || fallback);
+    });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => observer.disconnect();
+  }, [property, fallback]);
+  return value;
+}
 
 type Props = {
   nodes: NodeRecord[];
@@ -24,26 +44,31 @@ type Props = {
   onToggleCollapse: (nodeId: string) => void;
   onVisibleSelectionFallback: (nodeId: string | null) => void;
   showSuperseded?: boolean;
+  isFullscreen?: boolean;
+  /* ── In-graph detail panel props ── */
+  snapshot: Snapshot | null;
+  splitWarnings: SplitWarning[];
+  splitLoadingMode: "walking_skeleton" | "slice" | null;
+  isSavingPrompt: boolean;
+  planningNodeId: string | null;
+  isPreviewMode: boolean;
+  onSplitNode: (mode: "walking_skeleton" | "slice", promptOverride?: string) => Promise<void>;
+  onPlanGates: () => Promise<void>;
+  onFinishTask: () => Promise<void>;
+  onSavePrompt: (prompt: string) => Promise<void>;
+  onRetrySplit: () => Promise<void>;
 };
 
 function statusColor(status: string): string {
   switch (status) {
-    case "closed":
-      return "#4aa06a";
-    case "locked":
-      return "#8a8a8a";
-    case "running":
-      return "#d89a35";
-    case "draft":
-      return "#4f6dd6";
-    case "planned":
-      return "#4f6dd6";
-    case "blocked":
-      return "#c44a4a";
-    case "needs_replan":
-      return "#6e56b3";
-    default:
-      return "#7a8796";
+    case "closed": return "#3a9460";
+    case "locked": return "#8a7a6a";
+    case "running": return "#c87d18";
+    case "draft": return "#4f6dd6";
+    case "planned": return "#4f6dd6";
+    case "blocked": return "#c44a4a";
+    case "needs_replan": return "#8a56c8";
+    default: return "#7a8796";
   }
 }
 
@@ -71,6 +96,15 @@ type GraphNodeData = {
   isCollapsed: boolean;
   directHiddenChildrenCount: number;
   onToggleCollapse: (nodeId: string) => void;
+  onInfoClick: (nodeId: string) => void;
+  accentColor: string;
+  /* ── Action menu ── */
+  canSplit: boolean;
+  isPlanning: boolean;
+  splitLoadingMode: "walking_skeleton" | "slice" | null;
+  onSplitNode: (mode: "walking_skeleton" | "slice") => void;
+  onFinishTask: () => void;
+  onMenuOpen: (nodeId: string | null) => void;
 };
 
 type SafeNode = {
@@ -86,6 +120,43 @@ type SafeNode = {
   hierarchicalNumber: string;
   shortTitle: string;
 };
+
+const NODE_CARD_WIDTH = 240;
+const NODE_WRAPPER_WIDTH = NODE_CARD_WIDTH + 12;
+const HORIZONTAL_STEP_PX = 350;
+const VERTICAL_UNIT_PX = 22;
+const VERTICAL_GAP_PX = 0;
+const SIBLING_GAP_UNITS = 0;
+const MIN_NODE_SPAN_UNITS = 5;
+
+function estimateTextLines(value: string, charsPerLine: number): number {
+  const text = value.trim();
+  if (!text) {
+    return 1;
+  }
+  const paragraphs = text.split(/\r?\n/);
+  let lines = 0;
+  for (const paragraph of paragraphs) {
+    const normalized = paragraph.trim();
+    if (!normalized) {
+      lines += 1;
+      continue;
+    }
+    lines += Math.max(1, Math.ceil(normalized.length / Math.max(8, charsPerLine)));
+  }
+  return Math.max(1, lines);
+}
+
+function estimateNodeHeightPx(node: SafeNode): number {
+  const displayName = displayNameFromNode(node);
+  const titleLines = estimateTextLines(displayName, 30);
+  const labelLines = estimateTextLines(node.prompt || node.type, 34);
+  const headerHeight = 42;
+  const idLineHeight = 14;
+  const contentLineHeight = 16;
+  const chromePadding = 30;
+  return headerHeight + idLineHeight + titleLines * 13 + labelLines * contentLineHeight + chromePadding;
+}
 
 function buildChildrenMap(nodes: SafeNode[]): Map<string, string[]> {
   const nodeIds = new Set(nodes.map((node) => node.id));
@@ -127,8 +198,8 @@ function normalizeNode(node: NodeRecord): SafeNode | null {
     typeof node.prompt === "string"
       ? node.prompt
       : typeof node.goal_parse?.what === "string"
-      ? node.goal_parse.what
-      : "";
+        ? node.goal_parse.what
+        : "";
   const childrenIds = Array.isArray(node.children_ids)
     ? node.children_ids.filter((childId): childId is string => typeof childId === "string" && childId.length > 0)
     : [];
@@ -266,56 +337,194 @@ export function findVisibleSelectionFallback(
   return null;
 }
 
+/* ── NodeActionMenu: ⚡ badge + inline dropdown (scales with ReactFlow zoom) ── */
+type NodeActionMenuProps = {
+  nodeId: string;
+  canSplit: boolean;
+  isPlanning: boolean;
+  splitLoadingMode: "walking_skeleton" | "slice" | null;
+  accentColor: string;
+  onSplitNode: (mode: "walking_skeleton" | "slice") => void;
+  onFinishTask: () => void;
+  onMenuOpen: (nodeId: string | null) => void;
+};
+
+function NodeActionMenu({
+  nodeId,
+  canSplit,
+  isPlanning,
+  splitLoadingMode,
+  accentColor,
+  onSplitNode,
+  onFinishTask,
+  onMenuOpen,
+}: NodeActionMenuProps) {
+  const [open, setOpen] = useState(false);
+  const wrapperRef = useRef<HTMLDivElement>(null);
+
+  /* Close on click outside — wrapperRef covers both badge and dropdown */
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e: MouseEvent) => {
+      if (!wrapperRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [open]);
+
+  /* Elevate / lower ReactFlow node z-index when menu toggles */
+  useEffect(() => {
+    onMenuOpen(open ? nodeId : null);
+  }, [open, nodeId, onMenuOpen]);
+
+  if (!canSplit) return null;
+
+  const busy = splitLoadingMode !== null || isPlanning;
+
+  return (
+    /* Container: positioned at bottom-right of card. Lives INSIDE ReactFlow → scales with zoom. */
+    <div
+      ref={wrapperRef}
+      style={{ position: "absolute", bottom: -14, right: -14, zIndex: 20 }}
+    >
+      {/* ⚡ Badge */}
+      <button
+        type="button"
+        className={`node-action-badge${open ? " is-open" : ""}`}
+        title="This node needs action — click to split or finish"
+        aria-label="Node actions"
+        style={{ background: accentColor, boxShadow: `0 0 0 3px ${accentColor}28` }}
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen((v) => !v); }}
+      >
+        <svg width="17" height="17" viewBox="0 0 20 20" fill="currentColor" style={{ display: "block" }}>
+          <path d="M11 2L3 11.5h6l-1 6.5 9-10.5H11L11 2Z" />
+        </svg>
+      </button>
+
+      {/* Inline dropdown — opens to the left/above badge, stays attached to node */}
+      {open && (
+        <div
+          className="node-action-dropdown"
+          style={{ position: "absolute", bottom: 0, right: "calc(100% + 10px)" }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="node-action-dropdown__header">Split this node</div>
+          <button
+            className="node-action-item"
+            disabled={busy}
+            onClick={() => { setOpen(false); onSplitNode("walking_skeleton"); }}
+          >
+            <span className="node-action-item__icon">⿻</span>
+            <div className="node-action-item__body">
+              <span className="node-action-item__label">
+                {splitLoadingMode === "walking_skeleton" ? "Splitting…" : "Walking Skeleton"}
+              </span>
+              <span className="node-action-item__desc">Build end-to-end thin slice</span>
+            </div>
+          </button>
+          <button
+            className="node-action-item"
+            disabled={busy}
+            onClick={() => { setOpen(false); onSplitNode("slice"); }}
+          >
+            <span className="node-action-item__icon">◧</span>
+            <div className="node-action-item__body">
+              <span className="node-action-item__label">
+                {splitLoadingMode === "slice" ? "Splitting…" : "Slice"}
+              </span>
+              <span className="node-action-item__desc">Split into vertical slice</span>
+            </div>
+          </button>
+          <div className="node-action-divider" />
+          <button
+            className="node-action-item node-action-item--finish"
+            disabled={busy || isPlanning}
+            onClick={() => { setOpen(false); onFinishTask(); }}
+          >
+            <span className="node-action-item__icon">✓</span>
+            <div className="node-action-item__body">
+              <span className="node-action-item__label">
+                {isPlanning ? "Closing…" : "Finish Task"}
+              </span>
+              <span className="node-action-item__desc">Mark node as complete</span>
+            </div>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+
 function WorkflowNode(props: NodeProps<GraphNodeData>) {
   const { id, data } = props;
   const parts = splitDisplayName(data.displayName);
   const isLocked = data.status === "locked";
   const isClosed = data.status === "closed";
+  const sColor = statusColor(data.status);
+
+  /* Card border logic — use accentColor from theme */
+  const cardBorder = data.isSelected
+    ? `2px solid ${data.accentColor}`
+    : data.isCurrent
+      ? "2px solid #22784a"
+      : `1.5px ${isLocked ? "dashed" : "solid"} #c8b5a2`;
+
+  const cardShadow = data.isSelected
+    ? `0 0 0 3px ${data.accentColor}38, 0 4px 14px rgba(28,17,8,0.18)`
+    : "0 2px 6px rgba(28,17,8,0.10), 0 1px 2px rgba(28,17,8,0.06)";
 
   return (
-    <div style={{ position: "relative" }}>
+    <div style={{ position: "relative", overflow: "visible" }}>
       <Handle
         type="target"
         position={Position.Left}
         isConnectable={false}
         style={{
-          width: 10,
-          height: 10,
-          border: "2px solid #4258bf",
-          background: "#f7f8ff",
+          width: 9,
+          height: 9,
+          border: `2px solid ${data.accentColor}`,
+          background: "#ffffff",
         }}
       />
       <div
         data-testid={`graph-node-${id}`}
         title={data.fullPath}
         style={{
-          width: 210,
-          border: data.isSelected
-            ? "2px solid #3f6fcc"
-            : data.isCurrent
-            ? "2px solid #86a93b"
-            : `1px ${isLocked ? "dashed" : "solid"} #d3d5d9`,
-          backgroundColor: "#f8f8f6",
-          color: "#1b2430",
-          borderRadius: 12,
-          padding: 10,
+          width: NODE_CARD_WIDTH,
+          border: cardBorder,
+          backgroundColor: data.isSelected ? "#fffdf9" : "#ffffff",  /* near-white so text pops */
+          color: "#1c1108",
+          borderRadius: 10,
+          padding: "10px 11px",
           fontSize: 12,
-          boxShadow: data.isSelected ? "0 0 0 3px rgba(79,109,214,0.18)" : "0 1px 0 rgba(0,0,0,0.05)",
-          opacity: data.isSuperseded ? 0.48 : isLocked ? 0.5 : 1,
+          fontFamily: "Inter, 'Segoe UI', sans-serif",
+          boxShadow: cardShadow,
+          opacity: data.isSuperseded ? 0.42 : isLocked ? 0.55 : 1,
+          transition: "box-shadow 0.14s ease, border-color 0.14s ease",
         }}
       >
-        <div style={{ display: "flex", justifyContent: "space-between", gap: 6, marginBottom: 6 }}>
-          <strong style={{ fontSize: 11, lineHeight: 1.2 }}>
+        {/* Header row */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 6, marginBottom: 5 }}>
+          <strong style={{ fontSize: 11.5, lineHeight: 1.3, color: "#1c1108", flex: 1, minWidth: 0, fontWeight: 700 }}>
             {parts.numberPart ? (
               <>
-                <span style={data.isSuperseded ? { textDecoration: "line-through" } : undefined}>{parts.numberPart}</span>
-                <span> · {parts.titlePart}</span>
+                <span
+                  style={{
+                    color: data.accentColor,   /* follows theme */
+                    fontVariantNumeric: "tabular-nums",
+                    ...(data.isSuperseded ? { textDecoration: "line-through" } : {}),
+                  }}
+                >
+                  {parts.numberPart}
+                </span>
+                <span style={{ color: "#3d2b1a" }}> · {parts.titlePart}</span>
               </>
             ) : (
-              parts.titlePart
+              <span style={{ color: "#1c1108" }}>{parts.titlePart}</span>
             )}
           </strong>
-          <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 3, flexShrink: 0 }}>
             {data.hasChildren ? (
               <button
                 type="button"
@@ -329,39 +538,83 @@ function WorkflowNode(props: NodeProps<GraphNodeData>) {
                   data.onToggleCollapse(data.nodeId);
                 }}
               >
-                {data.isCollapsed ? "+" : "-"}
+                {data.isCollapsed ? "+" : "−"}
               </button>
             ) : null}
+            {/* ℹ Info button — opens detail panel inside graph */}
+            <button
+              type="button"
+              className="graph-info-btn"
+              title="View node details"
+              aria-label="Node details"
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                data.onInfoClick(data.nodeId);
+              }}
+            >
+              ℹ
+            </button>
             <span
               style={{
-                fontSize: 10,
-                padding: "2px 8px",
+                fontSize: 9,
+                padding: "2px 7px",
                 borderRadius: 999,
-                backgroundColor: `${statusColor(data.status)}22`,
-                color: statusColor(data.status),
-                fontWeight: 600,
+                backgroundColor: `${sColor}18`,
+                color: sColor,
+                fontWeight: 700,
+                border: `1px solid ${sColor}35`,
+                letterSpacing: "0.04em",
+                textTransform: "uppercase",
               }}
             >
               {data.status}
             </span>
           </div>
         </div>
-        <div style={{ fontSize: 10, color: "#566172", marginBottom: 4 }}>{data.nodeId}</div>
-        <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.35 }}>{data.label}</div>
 
+        {/* Node ID */}
+        <div
+          style={{
+            fontSize: 10,
+            color: "#6b4c35",           /* was #8c6e5a — darker */
+            marginBottom: 5,
+            fontFamily: "'JetBrains Mono', Consolas, monospace",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {data.nodeId}
+        </div>
+
+        {/* Prompt / label */}
+        <div
+          style={{
+            fontSize: 11.5,
+            color: "#3d2b1a",           /* was #5a4032 — more contrast */
+            lineHeight: 1.45,
+            overflowWrap: "anywhere",
+            wordBreak: "break-word",
+          }}
+        >
+          {data.label}
+        </div>
+
+        {/* Closed checkmark */}
         {isClosed ? (
           <span
             style={{
               position: "absolute",
-              top: 8,
-              right: 8,
-              width: 16,
-              height: 16,
+              top: 7,
+              right: 7,
+              width: 15,
+              height: 15,
               borderRadius: "50%",
-              background: "#2E7D32",
+              background: "#3a9460",
               color: "#fff",
-              fontSize: 11,
-              lineHeight: "16px",
+              fontSize: 10,
+              lineHeight: "15px",
               textAlign: "center",
               fontWeight: 700,
             }}
@@ -370,21 +623,33 @@ function WorkflowNode(props: NodeProps<GraphNodeData>) {
           </span>
         ) : null}
 
+        {/* Collapsed children count */}
         {data.isCollapsed && data.directHiddenChildrenCount > 0 ? (
           <span className="graph-collapsed-count" data-testid={`collapsed-count-${id}`}>
             +{data.directHiddenChildrenCount}
           </span>
         ) : null}
       </div>
+      {/* ── Action strip (right side, outside card) ── */}
+      <NodeActionMenu
+        nodeId={id}
+        canSplit={data.canSplit}
+        isPlanning={data.isPlanning}
+        splitLoadingMode={data.splitLoadingMode}
+        accentColor={data.accentColor}
+        onSplitNode={data.onSplitNode}
+        onFinishTask={data.onFinishTask}
+        onMenuOpen={data.onMenuOpen}
+      />
       <Handle
         type="source"
         position={Position.Right}
         isConnectable={false}
         style={{
-          width: 10,
-          height: 10,
-          border: "2px solid #4258bf",
-          background: "#f7f8ff",
+          width: 9,
+          height: 9,
+          border: `2px solid ${data.accentColor}`,
+          background: "#ffffff",
         }}
       />
     </div>
@@ -425,6 +690,26 @@ function AutoFitOverview({ fitKey }: AutoFitProps) {
   return null;
 }
 
+/** FitToFocused: lives inside ReactFlow so fitView is available.
+ *  Watches pendingFocusRef; when non-null, fits view to that node and clears ref. */
+type FitToFocusedProps = { pendingFocusRef: React.MutableRefObject<string | null> };
+function FitToFocused({ pendingFocusRef }: FitToFocusedProps) {
+  const { fitView } = useReactFlow();
+  const nodesInitialized = useNodesInitialized();
+  useEffect(() => {
+    if (!nodesInitialized) return;
+    const nodeId = pendingFocusRef.current;
+    if (!nodeId) return;
+    pendingFocusRef.current = null;
+    const t = window.setTimeout(() => {
+      void fitView({ nodes: [{ id: nodeId }], padding: 1.8, duration: 480, maxZoom: 0.8 });
+    }, 30);
+    return () => window.clearTimeout(t);
+  }); // intentionally no deps — runs every render to catch ref changes
+
+  return null;
+}
+
 export function WorkflowGraph({
   nodes,
   currentNodeId,
@@ -434,7 +719,38 @@ export function WorkflowGraph({
   onToggleCollapse,
   onVisibleSelectionFallback,
   showSuperseded = false,
+  isFullscreen = false,
+  snapshot,
+  splitWarnings,
+  splitLoadingMode,
+  isSavingPrompt,
+  planningNodeId,
+  isPreviewMode,
+  onSplitNode,
+  onPlanGates,
+  onFinishTask,
+  onSavePrompt,
+  onRetrySplit,
 }: Props) {
+  const edgeColor = useCssVar("--color-edge", "#b34e12");
+  const graphBg = useCssVar("--color-graph-bg", "#d9cfc2");
+  const bgDotColor = useCssVar("--color-border-strong", "#a8927e");
+
+  /* ── Info panel state (lives outside ReactFlow so it persists) ── */
+  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
+  // pendingFocusRef is read by FitToFocused (inside ReactFlow) to call fitView
+  const pendingFocusRef = useRef<string | null>(null);
+  const handleInfoClick = useCallback((nodeId: string) => {
+    setFocusedNodeId((prev) => (prev === nodeId ? null : nodeId));
+    pendingFocusRef.current = nodeId;  // signal inner component to fit
+    onNodeClick(nodeId);
+  }, [onNodeClick]);
+
+  /* ── Action menu z-index elevation ── */
+  const [openMenuNodeId, setOpenMenuNodeId] = useState<string | null>(null);
+  const handleMenuOpen = useCallback((nodeId: string | null) => {
+    setOpenMenuNodeId(nodeId);
+  }, []);
   const safeNodes = useMemo(() => {
     const seen = new Set<string>();
     const normalized: SafeNode[] = [];
@@ -533,10 +849,23 @@ export function WorkflowGraph({
       visibleRoots.push(visibleNodes[0].id);
     }
 
+    const nodeSpanById = new Map<string, number>();
+    const getNodeSpanUnits = (nodeId: string): number => {
+      const cached = nodeSpanById.get(nodeId);
+      if (cached !== undefined) {
+        return cached;
+      }
+      const node = visibleNodeById.get(nodeId);
+      const heightPx = node ? estimateNodeHeightPx(node) : 140;
+      const spanUnits = Math.max(MIN_NODE_SPAN_UNITS, Math.ceil((heightPx + VERTICAL_GAP_PX) / VERTICAL_UNIT_PX));
+      nodeSpanById.set(nodeId, spanUnits);
+      return spanUnits;
+    };
+
     const spanMemo = new Map<string, number>();
     const computeSpan = (nodeId: string, visiting = new Set<string>()): number => {
       if (visiting.has(nodeId)) {
-        return 1;
+        return getNodeSpanUnits(nodeId);
       }
       const cached = spanMemo.get(nodeId);
       if (cached !== undefined) {
@@ -545,14 +874,17 @@ export function WorkflowGraph({
       const nextVisiting = new Set(visiting);
       nextVisiting.add(nodeId);
       const children = visibleChildrenById.get(nodeId) ?? [];
-      let span = 1;
+      const ownSpan = getNodeSpanUnits(nodeId);
+      let span = ownSpan;
       if (children.length === 1) {
-        span = computeSpan(children[0], nextVisiting);
+        span = Math.max(ownSpan, computeSpan(children[0], nextVisiting));
       } else if (children.length > 1) {
-        span = children.reduce((total, childId) => total + computeSpan(childId, nextVisiting), 0);
+        const childrenSpan = children.reduce((total, childId) => total + computeSpan(childId, nextVisiting), 0);
+        const siblingGapTotal = (children.length - 1) * SIBLING_GAP_UNITS;
+        span = Math.max(ownSpan, childrenSpan + siblingGapTotal);
       }
-      spanMemo.set(nodeId, Math.max(1, span));
-      return Math.max(1, span);
+      spanMemo.set(nodeId, Math.max(ownSpan, span));
+      return Math.max(ownSpan, span);
     };
 
     const depthById = new Map<string, number>();
@@ -588,13 +920,14 @@ export function WorkflowGraph({
         assignY(children[0], centerY, nextVisiting);
         return;
       }
-      const totalSpan = children.reduce((sum, childId) => sum + computeSpan(childId), 0);
+      const totalSpan =
+        children.reduce((sum, childId) => sum + computeSpan(childId), 0) + (children.length - 1) * SIBLING_GAP_UNITS;
       let cursor = centerY - totalSpan / 2;
       for (const childId of children) {
         const childSpan = computeSpan(childId);
         const childCenter = cursor + childSpan / 2;
         assignY(childId, childCenter, nextVisiting);
-        cursor += childSpan;
+        cursor += childSpan + SIBLING_GAP_UNITS;
       }
     };
 
@@ -631,6 +964,8 @@ export function WorkflowGraph({
     return { depthById, yUnitById };
   }, [visibleNodes, visibleChildrenById, visibleNodeById]);
 
+  /* handleInfoClick now just toggles panel + sets ref; fitView lives in FitToFocused */
+
   const flowNodes = useMemo(
     () =>
       visibleNodes.map<Node<GraphNodeData>>((node) => {
@@ -640,12 +975,11 @@ export function WorkflowGraph({
           id: node.id,
           type: "workflow",
           position: {
-            x: (layout.depthById.get(node.id) ?? node.depth) * 290,
-            y: (layout.yUnitById.get(node.id) ?? 0) * 140,
+            x: (layout.depthById.get(node.id) ?? node.depth) * HORIZONTAL_STEP_PX,
+            y: (layout.yUnitById.get(node.id) ?? 0) * VERTICAL_UNIT_PX,
           },
           style: {
-            width: 220,
-            height: 104,
+            width: NODE_WRAPPER_WIDTH,
             border: "none",
             background: "transparent",
             padding: 0,
@@ -665,7 +999,23 @@ export function WorkflowGraph({
             isCollapsed,
             directHiddenChildrenCount: isCollapsed ? directChildren.length : 0,
             onToggleCollapse,
+            onInfoClick: handleInfoClick,
+            accentColor: edgeColor,
+            /* ── action menu ── */
+            canSplit:
+              !node.isSuperseded &&
+              !isPreviewMode &&
+              (node.status === "draft" || node.status === "planned"),
+            isPlanning: planningNodeId === node.id,
+            splitLoadingMode,
+            onSplitNode: (mode: "walking_skeleton" | "slice") =>
+              void onSplitNode(mode),
+            onFinishTask: () => void onFinishTask(),
+            onMenuOpen: handleMenuOpen,
           },
+          /* Elevate this node when its action menu is open so the
+             inline dropdown renders above all other ReactFlow nodes */
+          zIndex: openMenuNodeId === node.id ? 1000 : 1,
         };
       }),
     [
@@ -677,6 +1027,15 @@ export function WorkflowGraph({
       layout,
       fullPathById,
       onToggleCollapse,
+      handleInfoClick,
+      edgeColor,
+      isPreviewMode,
+      planningNodeId,
+      splitLoadingMode,
+      onSplitNode,
+      onFinishTask,
+      handleMenuOpen,
+      openMenuNodeId,
     ]
   );
 
@@ -693,18 +1052,18 @@ export function WorkflowGraph({
           source: node.id,
           target: childId,
           type: "smoothstep",
-          style: { stroke: "#4258bf", strokeWidth: 2.5 },
+          style: { stroke: edgeColor, strokeWidth: 2.5 },
           markerEnd: {
             type: MarkerType.ArrowClosed,
-            color: "#4258bf",
-            width: 22,
-            height: 22,
+            color: edgeColor,
+            width: 20,
+            height: 20,
           },
         });
       }
     }
     return edges;
-  }, [visibleNodes, visibleChildrenById]);
+  }, [visibleNodes, visibleChildrenById, edgeColor]);
 
   // Keep auto-fit tied to snapshot/tree structure changes, not manual collapse toggles.
   const fitKey = useMemo(() => {
@@ -718,7 +1077,10 @@ export function WorkflowGraph({
   }, [safeNodes, childrenById, showSuperseded]);
 
   return (
-    <div className="graph-shell">
+    <div
+      className={`graph-shell${isFullscreen ? " graph-shell--fullscreen" : ""}`}
+      style={{ background: graphBg }}
+    >
       <ReactFlow
         nodes={flowNodes}
         edges={flowEdges}
@@ -728,20 +1090,301 @@ export function WorkflowGraph({
         nodeTypes={nodeTypes}
         defaultEdgeOptions={{
           type: "smoothstep",
-          style: { stroke: "#4258bf", strokeWidth: 2.5 },
+          style: { stroke: edgeColor, strokeWidth: 2.5 },
           markerEnd: {
             type: MarkerType.ArrowClosed,
-            color: "#4258bf",
-            width: 22,
-            height: 22,
+            color: edgeColor,
+            width: 20,
+            height: 20,
           },
         }}
         onNodeClick={(_, node) => onNodeClick(node.id)}
       >
         <AutoFitOverview fitKey={fitKey} />
-        <Background color="#e8dcc0" gap={28} />
+        <FitToFocused pendingFocusRef={pendingFocusRef} />
+        <Background color={bgDotColor} gap={24} size={0.9} />
         <Controls />
+
+        {/* ── In-graph detail panel ── */}
+        {focusedNodeId ? (() => {
+          const focusedNode = nodes.find((n) => n.id === focusedNodeId) ?? null;
+          return (
+            <Panel position="top-right" className="graph-detail-panel">
+              <NodeInfoPanel
+                node={focusedNode}
+                currentNodeId={currentNodeId}
+                snapshot={snapshot}
+                splitWarnings={splitWarnings}
+                splitLoadingMode={splitLoadingMode}
+                isSavingPrompt={isSavingPrompt}
+                planningNodeId={planningNodeId}
+                isPreviewMode={isPreviewMode}
+                onClose={() => setFocusedNodeId(null)}
+                onSplitNode={onSplitNode}
+                onPlanGates={onPlanGates}
+                onFinishTask={onFinishTask}
+                onSavePrompt={onSavePrompt}
+                onRetrySplit={onRetrySplit}
+              />
+            </Panel>
+          );
+        })() : null}
       </ReactFlow>
+    </div>
+  );
+}
+
+/* ══════════════════════════════════════════════════════════
+   NodeInfoPanel — rendered inside ReactFlow <Panel>
+   ══════════════════════════════════════════════════════════ */
+type NodeInfoPanelProps = {
+  node: NodeRecord | null;
+  currentNodeId: string | null;
+  snapshot: Snapshot | null;
+  splitWarnings: SplitWarning[];
+  splitLoadingMode: "walking_skeleton" | "slice" | null;
+  isSavingPrompt: boolean;
+  planningNodeId: string | null;
+  isPreviewMode: boolean;
+  onClose: () => void;
+  onSplitNode: (mode: "walking_skeleton" | "slice", promptOverride?: string) => Promise<void>;
+  onPlanGates: () => Promise<void>;
+  onFinishTask: () => Promise<void>;
+  onSavePrompt: (prompt: string) => Promise<void>;
+  onRetrySplit: () => Promise<void>;
+};
+
+function NodeInfoPanel({
+  node,
+  currentNodeId,
+  snapshot,
+  splitWarnings,
+  splitLoadingMode,
+  isSavingPrompt,
+  planningNodeId,
+  isPreviewMode,
+  onClose,
+  onSplitNode,
+  onPlanGates,
+  onFinishTask,
+  onSavePrompt,
+  onRetrySplit,
+}: NodeInfoPanelProps) {
+  const [promptDraft, setPromptDraft] = useState(
+    node?.prompt ?? (typeof node?.goal_parse?.what === "string" ? node.goal_parse.what : "")
+  );
+
+  useEffect(() => {
+    const next =
+      node?.prompt ??
+      (typeof node?.goal_parse?.what === "string" ? node.goal_parse.what : "");
+    setPromptDraft(next);
+  }, [node?.id, node?.prompt, node?.goal_parse?.what]);
+
+  /* ── Snapshot stats ── */
+  const openQuestions = Array.isArray(snapshot?.persistent_layer?.open_questions)
+    ? (snapshot!.persistent_layer.open_questions as Array<{ status?: string }>)
+    : [];
+  const assumptions = Array.isArray(snapshot?.working_layer?.active_assumptions)
+    ? snapshot!.working_layer.active_assumptions
+    : [];
+  const pendingItems = Array.isArray(snapshot?.working_layer?.pending_plan_reconfirmations)
+    ? (snapshot!.working_layer.pending_plan_reconfirmations as Array<{ status?: string }>)
+    : [];
+  const deferredItems = Array.isArray(snapshot?.working_layer?.deferred_replan_nodes)
+    ? snapshot!.working_layer.deferred_replan_nodes
+    : [];
+  const nodeRegistry = Array.isArray(snapshot?.tree_state?.node_registry)
+    ? snapshot!.tree_state.node_registry
+    : [];
+  const unresolved = openQuestions.filter((q) => (q.status ?? "open") === "open").length;
+  const pendingRecon = pendingItems.filter((i) => (i.status ?? "pending") === "pending").length;
+
+  /* ── Node flags ── */
+  const gatePlan = Array.isArray(node?.gate_plan) ? node!.gate_plan : [];
+  const isSuperseded = Boolean(node?.is_superseded);
+  const status = node?.status ?? "";
+  const isPlanning = planningNodeId === node?.id;
+  const canSplit = !isSuperseded && !isPreviewMode && (status === "draft" || status === "planned");
+  const hasActiveChildren = (node?.children_ids ?? []).some((cid: string) => {
+    /* if we don't have full child data here, be conservative */
+    return Boolean(cid);
+  });
+  const canFinish = canSplit && !hasActiveChildren;
+  const canPlanReplan = !isSuperseded && !isPreviewMode && status === "needs_replan";
+  const canRetrySplit = splitWarnings.some((w: SplitWarning) => w.recoverable);
+  const planningMode = (node as NodeRecord & { planning_mode?: string })?.planning_mode ?? "unset";
+
+  const statusAliasMap: Record<string, string> = {
+    draft: "pending", planned: "planned", running: "running",
+    closed: "done", locked: "queued", blocked: "blocked",
+    needs_replan: "needs_replan",
+  };
+  const statusAlias = statusAliasMap[status] ?? status;
+
+  return (
+    <div className="graph-info-panel">
+      {/* Header */}
+      <div className="graph-info-panel__header">
+        <span className="graph-info-panel__title">Node Detail</span>
+        <button
+          type="button"
+          className="graph-info-panel__close"
+          title="Close panel"
+          onClick={onClose}
+        >
+          ✕
+        </button>
+      </div>
+
+      <div className="graph-info-panel__body">
+        {/* ── Context Lens section ── */}
+        {snapshot ? (
+          <div className="graph-info-section">
+            <p className="graph-info-section__label">Workspace Status</p>
+            <div className="info-grid">
+              <div className="info-row">
+                <span className="info-label">Snapshot</span>
+                <span className="info-value">{snapshot.snapshot_version}</span>
+              </div>
+              <div className="info-row">
+                <span className="info-label">Last audit</span>
+                <span className="info-value">{snapshot.last_audit_seq}</span>
+              </div>
+              <div className="info-row">
+                <span className="info-label">Current gate</span>
+                <span className="info-value">{snapshot.tree_state.current_gate_id ?? "—"}</span>
+              </div>
+              <div className="info-row">
+                <span className="info-label">Open Q's</span>
+                <span className="info-value">{unresolved}</span>
+              </div>
+              <div className="info-row">
+                <span className="info-label">Assumptions</span>
+                <span className="info-value">{assumptions.length}</span>
+              </div>
+              <div className="info-row">
+                <span className="info-label">Pending recon</span>
+                <span className="info-value">{pendingRecon}</span>
+              </div>
+              <div className="info-row">
+                <span className="info-label">Deferred</span>
+                <span className="info-value">{deferredItems.length}</span>
+              </div>
+              <div className="info-row">
+                <span className="info-label">Total nodes</span>
+                <span className="info-value">{nodeRegistry.length}</span>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {/* ── Node Detail section ── */}
+        {node ? (
+          <div className="graph-info-section">
+            <p className="graph-info-section__label">Node</p>
+            <div className="info-grid">
+              <div className="info-row">
+                <span className="info-label">ID</span>
+                <span className="info-value is-id">{node.id}</span>
+              </div>
+              <div className="info-row">
+                <span className="info-label">Status</span>
+                <span className="info-value">{status}</span>
+              </div>
+              <div className="info-row">
+                <span className="info-label">Alias</span>
+                <span className="info-value">{statusAlias}</span>
+              </div>
+              <div className="info-row">
+                <span className="info-label">Type</span>
+                <span className="info-value">{node.type}</span>
+              </div>
+              <div className="info-row">
+                <span className="info-label">Transition</span>
+                <span className="info-value">{node.transition_type}</span>
+              </div>
+              <div className="info-row">
+                <span className="info-label">Planning</span>
+                <span className="info-value">{planningMode}</span>
+              </div>
+              <div className="info-row">
+                <span className="info-label">Current</span>
+                <span className="info-value is-id">{currentNodeId ?? "—"}</span>
+              </div>
+            </div>
+
+            <label className="label-field" style={{ marginTop: 10 }}>
+              Prompt
+              <textarea
+                value={promptDraft}
+                onChange={(e) => setPromptDraft(e.target.value)}
+                rows={4}
+              />
+            </label>
+            <div className="inline-actions" style={{ marginTop: 6 }}>
+              <button
+                type="button"
+                disabled={isSavingPrompt || isSuperseded || isPreviewMode}
+                onClick={() => void onSavePrompt(promptDraft)}
+              >
+                {isSavingPrompt ? "Saving…" : "Save Prompt"}
+              </button>
+            </div>
+
+            {canPlanReplan ? (
+              <div className="inline-actions" style={{ marginTop: 8 }}>
+                <button type="button" onClick={() => void onPlanGates()} disabled={isPlanning}>
+                  {isPlanning ? "Planning…" : "Plan Gates"}
+                </button>
+              </div>
+            ) : null}
+
+            {/* Gate plan */}
+            <p className="section-label" style={{ marginTop: 10 }}>Gate Plan</p>
+            {gatePlan.length === 0 ? (
+              <p style={{ margin: 0, fontSize: 12, color: "var(--color-text-tertiary)" }}>No gates planned.</p>
+            ) : (
+              <ul className="simple-list">
+                {(gatePlan as Array<{ gate_id: string; title: string; status: string }>).map((gate) => (
+                  <li key={gate.gate_id}>{gate.gate_id} — {gate.title} ({gate.status})</li>
+                ))}
+              </ul>
+            )}
+
+            {/* Split warnings */}
+            {splitWarnings.length > 0 ? (
+              <div>
+                <p className="section-label">Split Warnings</p>
+                <ul className="simple-list">
+                  {splitWarnings.map((w: SplitWarning, i) => (
+                    <li key={`${w.code}-${i}`}>{w.code}: {w.message}</li>
+                  ))}
+                </ul>
+                {canRetrySplit ? (
+                  <button type="button" onClick={() => void onRetrySplit()}>Retry split</button>
+                ) : null}
+              </div>
+            ) : null}
+
+            {/* Status hints */}
+            {status === "closed" ? (
+              <p className="hint-warning">Node is closed. Use Version History to restore older state.</p>
+            ) : null}
+            {isSuperseded ? (
+              <p className="hint-warning">This node is superseded and kept for history only.</p>
+            ) : null}
+            {status === "needs_replan" ? (
+              <p className="hint-warning">Plan gates before running: this node is `needs_replan`.</p>
+            ) : null}
+            {status === "locked" ? (
+              <p className="hint-warning">Node is locked and not actionable yet.</p>
+            ) : null}
+          </div>
+        ) : (
+          <p style={{ padding: "12px 0", color: "var(--color-text-tertiary)" }}>Select a node to view details.</p>
+        )}
+      </div>
     </div>
   );
 }

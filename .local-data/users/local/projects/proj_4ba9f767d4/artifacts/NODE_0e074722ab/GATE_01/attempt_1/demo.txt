@@ -1,0 +1,4 @@
+node=NODE_0e074722ab
+gate=GATE_01
+attempt=1
+stdout_preview={"status":"BLOCKED","messages_for_user":["Execution is blocked by policy: shell/file operations were rejected, so the required artifact file could not be created or updated at C:\\Users\\Thong\\PlanningTree\\PlanningTreeCodex\\.local-data\\users\\local\\projects\\proj_4ba9f767d4\\artifacts\\NODE_0e074722ab\\GATE_01\\attempt_1\\demo.txt.","Please rerun this gate with workspace write access (and she

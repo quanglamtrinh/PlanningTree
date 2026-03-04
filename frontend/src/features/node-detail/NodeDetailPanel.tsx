@@ -52,7 +52,9 @@ export function NodeDetailPanel({
   if (!selectedNode) {
     return (
       <section className="panel" data-testid="node-detail-panel">
-        <h3>Node Detail</h3>
+        <div className="panel-header">
+          <h3>Node Detail</h3>
+        </div>
         <p>No node selected.</p>
       </section>
     );
@@ -69,24 +71,50 @@ export function NodeDetailPanel({
 
   return (
     <section className="panel" data-testid="node-detail-panel">
-      <h3>Node Detail</h3>
-      <p>Node ID: {selectedNode.id}</p>
-      <p>Status: {selectedNode.status}</p>
-      <p>Status alias: {statusAlias}</p>
-      <p>Type: {selectedNode.type}</p>
-      <p>Transition: {selectedNode.transition_type}</p>
-      <p>Planning mode: {planningModeLabel}</p>
-      <p>Current node: {currentNodeId ?? "-"}</p>
-      <label style={{ display: "grid", gap: 6 }}>
+      <div className="panel-header">
+        <h3>Node Detail</h3>
+      </div>
+
+      <div className="info-grid">
+        <div className="info-row">
+          <span className="info-label">ID</span>
+          <span className="info-value is-id">{selectedNode.id}</span>
+        </div>
+        <div className="info-row">
+          <span className="info-label">Status</span>
+          <span className="info-value">{selectedNode.status}</span>
+        </div>
+        <div className="info-row">
+          <span className="info-label">Alias</span>
+          <span className="info-value">{statusAlias}</span>
+        </div>
+        <div className="info-row">
+          <span className="info-label">Type</span>
+          <span className="info-value">{selectedNode.type}</span>
+        </div>
+        <div className="info-row">
+          <span className="info-label">Transition</span>
+          <span className="info-value">{selectedNode.transition_type}</span>
+        </div>
+        <div className="info-row">
+          <span className="info-label">Planning</span>
+          <span className="info-value">{planningModeLabel}</span>
+        </div>
+        <div className="info-row">
+          <span className="info-label">Current</span>
+          <span className="info-value is-id">{currentNodeId ?? "—"}</span>
+        </div>
+      </div>
+
+      <label className="label-field">
         Prompt
         <textarea
           value={promptDraft}
           onChange={(event) => setPromptDraft(event.target.value)}
           rows={4}
-          style={{ width: "100%", resize: "vertical" }}
         />
       </label>
-      <div className="inline-actions">
+      <div className="inline-actions" style={{ marginTop: 6 }}>
         <button
           type="button"
           disabled={isSavingPrompt || isSuperseded || isPreviewMode}
@@ -97,33 +125,34 @@ export function NodeDetailPanel({
       </div>
 
       {canSplit ? (
-        <div className="inline-actions">
-          <button
-            type="button"
-            onClick={() => void onSplitNode("walking_skeleton", promptDraft)}
-            disabled={splitLoadingMode !== null}
-          >
-            {splitLoadingMode === "walking_skeleton" ? "Splitting WS..." : "Walking Skeleton"}
-          </button>
-          <button
-            type="button"
-            onClick={() => void onSplitNode("slice", promptDraft)}
-            disabled={splitLoadingMode !== null}
-          >
-            {splitLoadingMode === "slice" ? "Splitting Slice..." : "Slice"}
-          </button>
-          {canFinish ? (
-            <button type="button" onClick={() => void onFinishTask()} disabled={isPlanning}>
+        <>
+          <div className="inline-actions" style={{ marginTop: 6 }}>
+            <button
+              type="button"
+              onClick={() => void onSplitNode("walking_skeleton", promptDraft)}
+              disabled={splitLoadingMode !== null}
+            >
+              {splitLoadingMode === "walking_skeleton" ? "Splitting WS..." : "Walking Skeleton"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void onSplitNode("slice", promptDraft)}
+              disabled={splitLoadingMode !== null}
+            >
+              {splitLoadingMode === "slice" ? "Splitting Slice..." : "Slice"}
+            </button>
+            <button type="button" onClick={() => void onFinishTask()} disabled={isPlanning || !canFinish}>
               {isPlanning ? "Closing..." : "Finish Task"}
             </button>
-          ) : (
-            <span className="hint-warning">Finish is disabled while this node has active children.</span>
-          )}
-        </div>
+          </div>
+          {!canFinish ? (
+            <p className="hint-warning">Finish is disabled while this node has active children.</p>
+          ) : null}
+        </>
       ) : null}
 
       {canPlanReplan ? (
-        <div className="inline-actions">
+        <div className="inline-actions" style={{ marginTop: 6 }}>
           <button type="button" onClick={() => void onPlanGates()} disabled={isPlanning}>
             {isPlanning ? "Planning..." : "Plan Gates"}
           </button>
@@ -132,7 +161,7 @@ export function NodeDetailPanel({
 
       {splitWarnings.length > 0 ? (
         <div>
-          <strong>Split warnings</strong>
+          <p className="section-label">Split Warnings</p>
           <ul className="simple-list">
             {splitWarnings.map((warning, index) => (
               <li key={`${warning.code}-${index}`}>
@@ -149,19 +178,20 @@ export function NodeDetailPanel({
       ) : null}
 
       <div>
-        <strong>Gate plan</strong>
+        <p className="section-label">Gate Plan</p>
         {gatePlan.length === 0 ? (
-          <p>No gates planned.</p>
+          <p style={{ margin: 0, fontSize: 12, color: "#566172" }}>No gates planned.</p>
         ) : (
           <ul className="simple-list">
             {gatePlan.map((gate) => (
               <li key={gate.gate_id}>
-                {gate.gate_id} - {gate.title} ({gate.status})
+                {gate.gate_id} — {gate.title} ({gate.status})
               </li>
             ))}
           </ul>
         )}
       </div>
+
       {selectedNode.status === "needs_replan" ? (
         <p className="hint-warning">Plan gates before running: this node is `needs_replan`.</p>
       ) : null}

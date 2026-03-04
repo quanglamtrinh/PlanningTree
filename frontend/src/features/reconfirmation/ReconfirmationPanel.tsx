@@ -18,7 +18,9 @@ export function ReconfirmationPanel({
   const items = Array.isArray(reconfirmations) ? reconfirmations : [];
   return (
     <section className="panel" data-testid="reconfirmation-panel">
-      <h3>Reconfirmation</h3>
+      <div className="panel-header">
+        <h3>Reconfirmation</h3>
+      </div>
       {items.length === 0 ? <p>No pending or resolved reconfirmations.</p> : null}
       <div className="reconfirmation-list">
         {items.map((item) => {
@@ -35,12 +37,12 @@ export function ReconfirmationPanel({
               <p>
                 Source: {item.source_node_id ?? "-"} / {item.source_gate_id ?? "-"}
               </p>
-              <p>Impacted nodes: {impacted.length === 0 ? "-" : impacted.join(", ")}</p>
+              <p>Impacted nodes: {impacted.length === 0 ? "—" : impacted.join(", ")}</p>
               <div className="inline-actions">
                 {impacted.map((nodeId) => {
                   const isPlanning = planningNodeId === nodeId;
                   return (
-                    <div key={`${item.reconfirmation_id}-${nodeId}`} className="inline-actions">
+                    <React.Fragment key={`${item.reconfirmation_id}-${nodeId}`}>
                       <button type="button" onClick={() => onSelectNode(nodeId)}>
                         Select {nodeId}
                       </button>
@@ -52,7 +54,7 @@ export function ReconfirmationPanel({
                       >
                         {isPlanning ? "Replanning..." : `Replan ${nodeId}`}
                       </button>
-                    </div>
+                    </React.Fragment>
                   );
                 })}
               </div>

@@ -1,5 +1,5 @@
 {
-  "active_version_id": "v_18",
+  "active_version_id": "v_35",
   "versions": [
     {
       "version_id": "v_0",
@@ -189,6 +189,176 @@
       "trigger_node_id": "NODE_5c5a78f192",
       "label": "Closed 1.C.1.2.A.2 \u00b7 Subtask 2 Finalize and",
       "created_at": "2026-02-28T21:37:23.344544+00:00",
+      "is_active": false
+    },
+    {
+      "version_id": "v_19",
+      "parent_version_id": "v_18",
+      "snapshot_version": 94,
+      "trigger": "reset_project",
+      "trigger_node_id": "NODE_ROOT",
+      "label": "Project reset",
+      "created_at": "2026-03-01T02:09:45.097976+00:00",
+      "is_active": false
+    },
+    {
+      "version_id": "v_20",
+      "parent_version_id": "v_19",
+      "snapshot_version": 96,
+      "trigger": "split_node",
+      "trigger_node_id": "NODE_ROOT",
+      "label": "Split Root (walking_skeleton)",
+      "created_at": "2026-03-01T02:10:03.693625+00:00",
+      "is_active": false
+    },
+    {
+      "version_id": "v_21",
+      "parent_version_id": "v_20",
+      "snapshot_version": 97,
+      "trigger": "reset_project",
+      "trigger_node_id": "NODE_ROOT",
+      "label": "Project reset",
+      "created_at": "2026-03-01T02:17:26.315176+00:00",
+      "is_active": false
+    },
+    {
+      "version_id": "v_22",
+      "parent_version_id": "v_21",
+      "snapshot_version": 99,
+      "trigger": "split_node",
+      "trigger_node_id": "NODE_ROOT",
+      "label": "Split Root (walking_skeleton)",
+      "created_at": "2026-03-01T02:17:37.068305+00:00",
+      "is_active": false
+    },
+    {
+      "version_id": "v_23",
+      "parent_version_id": "v_22",
+      "snapshot_version": 100,
+      "trigger": "split_node",
+      "trigger_node_id": "NODE_85572d8bfe",
+      "label": "Split 1.A \u00b7 Fake/Walk (slice)",
+      "created_at": "2026-03-01T02:18:19.500880+00:00",
+      "is_active": false
+    },
+    {
+      "version_id": "v_24",
+      "parent_version_id": "v_23",
+      "snapshot_version": 101,
+      "trigger": "reset_project",
+      "trigger_node_id": "NODE_ROOT",
+      "label": "Project reset",
+      "created_at": "2026-03-01T02:18:27.262957+00:00",
+      "is_active": false
+    },
+    {
+      "version_id": "v_25",
+      "parent_version_id": "v_24",
+      "snapshot_version": 103,
+      "trigger": "split_node",
+      "trigger_node_id": "NODE_ROOT",
+      "label": "Split Root (walking_skeleton)",
+      "created_at": "2026-03-01T02:22:50.927582+00:00",
+      "is_active": false
+    },
+    {
+      "version_id": "v_26",
+      "parent_version_id": "v_25",
+      "snapshot_version": 104,
+      "trigger": "reset_project",
+      "trigger_node_id": "NODE_ROOT",
+      "label": "Project reset",
+      "created_at": "2026-03-01T02:24:01.406251+00:00",
+      "is_active": false
+    },
+    {
+      "version_id": "v_27",
+      "parent_version_id": "v_26",
+      "snapshot_version": 106,
+      "trigger": "split_node",
+      "trigger_node_id": "NODE_ROOT",
+      "label": "Split Root (walking_skeleton)",
+      "created_at": "2026-03-01T02:24:10.641834+00:00",
+      "is_active": false
+    },
+    {
+      "version_id": "v_28",
+      "parent_version_id": "v_27",
+      "snapshot_version": 107,
+      "trigger": "reset_project",
+      "trigger_node_id": "NODE_ROOT",
+      "label": "Project reset",
+      "created_at": "2026-03-01T02:28:44.441291+00:00",
+      "is_active": false
+    },
+    {
+      "version_id": "v_29",
+      "parent_version_id": "v_28",
+      "snapshot_version": 110,
+      "trigger": "split_node",
+      "trigger_node_id": "NODE_ROOT",
+      "label": "Split Root (walking_skeleton)",
+      "created_at": "2026-03-01T02:30:44.177210+00:00",
+      "is_active": false
+    },
+    {
+      "version_id": "v_30",
+      "parent_version_id": "v_29",
+      "snapshot_version": 111,
+      "trigger": "split_node",
+      "trigger_node_id": "NODE_8878694833",
+      "label": "Split 1.A \u00b7 Fake/Walk (slice)",
+      "created_at": "2026-03-01T02:32:26.969328+00:00",
+      "is_active": false
+    },
+    {
+      "version_id": "v_31",
+      "parent_version_id": "v_30",
+      "snapshot_version": 112,
+      "trigger": "split_node",
+      "trigger_node_id": "NODE_cce74e6330",
+      "label": "Split 1.A.1 \u00b7 App Shell Scaffold (slice)",
+      "created_at": "2026-03-01T02:37:26.597772+00:00",
+      "is_active": false
+    },
+    {
+      "version_id": "v_32",
+      "parent_version_id": "v_31",
+      "snapshot_version": 113,
+      "trigger": "split_node",
+      "trigger_node_id": "NODE_8878694833",
+      "label": "Split 1.A \u00b7 Fake/Walk (slice)",
+      "created_at": "2026-03-01T23:56:21.941193+00:00",
+      "is_active": false
+    },
+    {
+      "version_id": "v_33",
+      "parent_version_id": "v_32",
+      "snapshot_version": 117,
+      "trigger": "gate_rollback",
+      "trigger_node_id": "NODE_0e074722ab",
+      "label": "Gate rollback to GATE_01",
+      "created_at": "2026-03-02T20:53:15.790202+00:00",
+      "is_active": false
+    },
+    {
+      "version_id": "v_34",
+      "parent_version_id": "v_33",
+      "snapshot_version": 118,
+      "trigger": "close_node",
+      "trigger_node_id": "NODE_0e074722ab",
+      "label": "Closed 1.A.1 \u00b7 App Shell Scaffold",
+      "created_at": "2026-03-02T23:34:35.046646+00:00",
+      "is_active": false
+    },
+    {
+      "version_id": "v_35",
+      "parent_version_id": "v_34",
+      "snapshot_version": 119,
+      "trigger": "close_node",
+      "trigger_node_id": "NODE_1147653779",
+      "label": "Closed 1.A.2 \u00b7 Product Schema Contract",
+      "created_at": "2026-03-02T23:34:41.886056+00:00",
       "is_active": true
     }
   ]
