@@ -1,10 +1,14 @@
 {
-  "enabledPlugins": {
-    "impeccable@impeccable": true
-  },
   "permissions": {
     "allow": [
-      "Bash(wc:*)"
+      "Bash(wc:*)",
+      "Bash(python:*)",
+      "Bash(pip install:*)",
+      "Bash(pip index:*)",
+      "Bash(pip show:*)"
     ]
+  },
+  "enabledPlugins": {
+    "impeccable@impeccable": true
   }
 }

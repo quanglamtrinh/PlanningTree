@@ -3,9 +3,13 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from .codex_app_client import CodexTransportError
 from .json_extract import extract_first_json_object
+
+if TYPE_CHECKING:
+    from .codex_app_client import CodexAppClient
 
 
 class NodeTitlePlanner:
@@ -22,11 +26,13 @@ class NodeTitlePlanner:
         source: str = "real",
         codex_cmd: str = "codex",
         timeout_sec: int = 20,
+        codex_client: CodexAppClient | None = None,
     ) -> None:
         normalized_source = str(source or "").strip().lower()
         self.source = "real" if normalized_source == "real" else "deterministic"
         self.codex_cmd = codex_cmd
         self.timeout_sec = max(1, int(timeout_sec))
+        self._client = codex_client
 
     def _fallback_title(self, prompt: str, phase_key: str | None = None) -> str:
         if isinstance(phase_key, str):
@@ -98,6 +104,20 @@ class NodeTitlePlanner:
             result[node_key] = self._fallback_title(prompt, phase)
         return result
 
+    def _call_codex(self, prompt: str) -> str:
+        """Run prompt via client or subprocess. Returns stdout string."""
+        if self._client is not None:
+            response = self._client.send_prompt(prompt, timeout_sec=self.timeout_sec)
+            return response["stdout"]
+        result = subprocess.run(
+            [self.codex_cmd, "exec", prompt],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=self.timeout_sec,
+        )
+        return result.stdout or ""
+
     def generate_titles(self, items: list[dict[str, Any]]) -> dict[str, str]:
         if not items:
             return {}
@@ -107,19 +127,13 @@ class NodeTitlePlanner:
 
         prompt = self._build_prompt(items)
         try:
-            completed = subprocess.run(
-                [self.codex_cmd, "exec", prompt],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=self.timeout_sec,
-            )
-        except (FileNotFoundError, subprocess.TimeoutExpired):
+            stdout = self._call_codex(prompt)
+        except (FileNotFoundError, subprocess.TimeoutExpired, CodexTransportError):
             return fallback
         except Exception:
             return fallback
 
-        payload = extract_first_json_object(completed.stdout or "")
+        payload = extract_first_json_object(stdout)
         if not isinstance(payload, dict):
             return fallback
         titles = payload.get("titles")

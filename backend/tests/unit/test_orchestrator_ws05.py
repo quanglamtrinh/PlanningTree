@@ -99,7 +99,7 @@ class OrchestratorWs05Tests(unittest.TestCase):
             _split_payload_with_phases(["A", "B"], second_diagnostics),
         ]
 
-        def _fake_split_node(task_context: dict[str, object]) -> dict[str, object]:
+        def _fake_split_node(task_context: dict[str, object], progress_callback: object = None) -> dict[str, object]:
             return payloads.pop(0)
 
         orchestrator.worker_adapter.split_node = _fake_split_node  # type: ignore[method-assign]

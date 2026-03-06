@@ -5,8 +5,13 @@ import json
 import subprocess
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from .codex_app_client import (
+    CodexTransportError,
+    CodexTransportNotFound,
+    CodexTransportTimeout,
+)
 from .envelope import EnvelopeValidationError, validate_envelope
 from .json_extract import extract_first_json_object
 from .models import (
@@ -16,6 +21,9 @@ from .models import (
     ALLOWED_ENVELOPE_STATUS,
 )
 from .models import new_id
+
+if TYPE_CHECKING:
+    from .codex_app_client import CodexAppClient
 
 
 def _stable_seed(task_context: dict[str, Any]) -> str:
@@ -523,6 +531,105 @@ class RealCodexCliWorker:
                 message="Codex CLI execution timed out",
                 latency_ms=120000,
                 blocker_type="external_dependency",
+                run_ref=run_ref,
+            )
+            self._attach_required_artifacts(
+                envelope,
+                task_context=task_context,
+                stdout_preview="",
+            )
+            validate_envelope(envelope)
+            return envelope
+
+
+class CodexAppWorker(RealCodexCliWorker):
+    """Gate executor that uses CodexAppClient instead of subprocess."""
+
+    def __init__(self, client: CodexAppClient) -> None:
+        super().__init__()
+        self._client = client
+
+    def run(self, task_context: dict[str, Any]) -> dict[str, Any]:
+        prompt = self._build_run_gate_prompt(task_context)
+        run_ref = new_id("rw")
+
+        started_at = time.perf_counter()
+        try:
+            response = self._client.send_prompt(prompt, timeout_sec=120)
+            latency_ms = int((time.perf_counter() - started_at) * 1000)
+            stdout = response["stdout"]
+            parsed = extract_first_json_object(stdout)
+            if parsed is not None:
+                envelope = self._sanitize_envelope(parsed, run_ref=run_ref)
+            else:
+                envelope = self._fallback_blocked(
+                    reason_code="invalid_json_output",
+                    message="Codex App Server output was not valid JSON envelope",
+                    latency_ms=latency_ms,
+                    blocker_type="ambiguity",
+                    run_ref=run_ref,
+                )
+            self._attach_required_artifacts(
+                envelope,
+                task_context=task_context,
+                stdout_preview=stdout,
+            )
+            envelope.setdefault("metrics", {})["latency_ms"] = latency_ms
+            try:
+                validate_envelope(envelope)
+            except EnvelopeValidationError:
+                envelope = self._fallback_blocked(
+                    reason_code="invalid_envelope_schema",
+                    message="Codex envelope failed schema validation",
+                    latency_ms=latency_ms,
+                    blocker_type="ambiguity",
+                    run_ref=run_ref,
+                )
+                self._attach_required_artifacts(
+                    envelope,
+                    task_context=task_context,
+                    stdout_preview=stdout,
+                )
+                validate_envelope(envelope)
+            return envelope
+        except CodexTransportTimeout:
+            latency_ms = int((time.perf_counter() - started_at) * 1000)
+            envelope = self._fallback_blocked(
+                reason_code="codex_app_server_timeout",
+                message="Codex App Server execution timed out",
+                latency_ms=latency_ms,
+                blocker_type="external_dependency",
+                run_ref=run_ref,
+            )
+            self._attach_required_artifacts(
+                envelope,
+                task_context=task_context,
+                stdout_preview="",
+            )
+            validate_envelope(envelope)
+            return envelope
+        except CodexTransportNotFound as exc:
+            envelope = self._fallback_blocked(
+                reason_code="codex_app_server_not_available",
+                message=f"Codex App Server not available: {exc}",
+                latency_ms=0,
+                blocker_type="unknown",
+                run_ref=run_ref,
+            )
+            self._attach_required_artifacts(
+                envelope,
+                task_context=task_context,
+                stdout_preview="",
+            )
+            validate_envelope(envelope)
+            return envelope
+        except CodexTransportError as exc:
+            latency_ms = int((time.perf_counter() - started_at) * 1000)
+            envelope = self._fallback_blocked(
+                reason_code="codex_app_server_error",
+                message=f"Codex App Server error: {exc}",
+                latency_ms=latency_ms,
+                blocker_type="unknown",
                 run_ref=run_ref,
             )
             self._attach_required_artifacts(

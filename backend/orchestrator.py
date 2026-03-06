@@ -871,6 +871,7 @@ class Orchestrator:
         mode: str,
         prompt_override: str | None = None,
         confirmed: bool = False,
+        progress_callback: Any | None = None,
     ) -> dict[str, Any]:
         split_mode = self._validate_split_mode(mode)
         snapshot = self.storage.load_snapshot(project_id)
@@ -915,7 +916,7 @@ class Orchestrator:
             "parent_chain_depth": parent_chain_depth,
             "parent_chain_truncated": parent_chain_truncated,
         }
-        split_result = self.worker_adapter.split_node(split_context)
+        split_result = self.worker_adapter.split_node(split_context, progress_callback=progress_callback)
         planner_payload = split_result.get("split_result")
         if not isinstance(planner_payload, dict):
             raise ValueError("split planner must return split_result object")

@@ -216,6 +216,14 @@ class LangGraphRunner:
         confirmed: bool = False,
     ) -> RunnerResult:
         self._checkpoint(project_id, "split_node:start", {"node_id": node_id, "mode": mode})
+
+        def _progress_cb(stage: str, attempt: int, strictness: str) -> None:
+            self._publish_markers(project_id, [{
+                "type": "SPLIT_PROGRESS",
+                "node_id": node_id,
+                "payload": {"stage": stage, "attempt": attempt, "strictness": strictness},
+            }])
+
         result = self._run_with_project_lock(
             project_id=project_id,
             action="split_node",
@@ -226,6 +234,7 @@ class LangGraphRunner:
                 mode=mode,
                 prompt_override=prompt_override,
                 confirmed=confirmed,
+                progress_callback=_progress_cb,
             ),
         )
         events = result.get("events", [])

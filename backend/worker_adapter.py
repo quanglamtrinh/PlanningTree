@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import re
 import subprocess
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
+from .codex_app_client import CodexTransportError, CodexTransportTimeout
 from .codex_planner import RealCodexPlanner
-from .codex_worker import DeterministicStubWorker, RealCodexCliWorker
+from .codex_worker import CodexAppWorker, DeterministicStubWorker, RealCodexCliWorker
 from .split_planner import RealSplitPlanner
+
+if TYPE_CHECKING:
+    from .codex_app_client import CodexAppClient
 
 
 class _RunWorker(Protocol):
@@ -54,6 +58,8 @@ class WorkerAdapter:
         worker_override: Any | None = None,
         planner_override: Any | None = None,
         split_planner_override: Any | None = None,
+        codex_client: CodexAppClient | None = None,
+        checkpointer: Any | None = None,
     ) -> None:
         self.mode = self._normalize_mode(mode)
         self.plan_source = self._normalize_plan_source(plan_source)
@@ -67,11 +73,17 @@ class WorkerAdapter:
         self._worker_override = worker_override
         self._planner_override = planner_override
         self._split_planner_override = split_planner_override
-        self.real_worker = RealCodexCliWorker(codex_cmd=codex_cmd)
+        self._codex_client = codex_client
+        self._checkpointer = checkpointer
+        if codex_client is not None and self.mode == "codex_app":
+            self.real_worker = CodexAppWorker(client=codex_client)
+        else:
+            self.real_worker = RealCodexCliWorker(codex_cmd=codex_cmd)
         self.stub_worker = DeterministicStubWorker()
         self.real_planner = RealCodexPlanner(
             codex_cmd=codex_cmd,
             timeout_sec=self.plan_timeout_sec,
+            codex_client=codex_client,
         )
         self.real_split_planner = RealSplitPlanner(
             codex_cmd=codex_cmd,
@@ -85,6 +97,8 @@ class WorkerAdapter:
         value = str(mode or "").strip().lower()
         if value in {"stub", "deterministic_stub"}:
             return "deterministic_stub"
+        if value in {"codex_app", "codex_app_server"}:
+            return "codex_app"
         if value in {"real", "real_codex_cli"}:
             return "real_codex_cli"
         return "real_codex_cli"
@@ -581,7 +595,9 @@ class WorkerAdapter:
             if not isinstance(subtasks, list) or not (2 <= len(subtasks) <= 10):
                 raise ValueError("slice subtasks must be within 2..10")
 
-    def _run_split_codex_call(self, prompt: str, stage: str) -> dict[str, Any]:
+    def _run_split_codex_call(self, prompt: str, stage: str, thread_id: str | None = None) -> dict[str, Any]:
+        if self._codex_client is not None:
+            return self._run_split_via_client(prompt, stage, thread_id=thread_id)
         try:
             result = subprocess.run(
                 [self.codex_cmd, "exec", prompt],
@@ -625,11 +641,47 @@ class WorkerAdapter:
             }
         return {"ok": True, "stdout": result.stdout or "", "returncode": result.returncode}
 
+    def _run_split_via_client(self, prompt: str, stage: str, thread_id: str | None = None) -> dict[str, Any]:
+        """Route split codex call through CodexAppClient."""
+        try:
+            response = self._codex_client.send_prompt(
+                prompt, timeout_sec=self.split_timeout_sec, thread_id=thread_id
+            )
+            return {
+                "ok": True,
+                "stdout": response["stdout"],
+                "returncode": 0,
+                "thread_id": response.get("thread_id"),
+            }
+        except CodexTransportError as exc:
+            if isinstance(exc, CodexTransportTimeout):
+                return {
+                    "ok": False,
+                    "split_source": "fallback_timeout",
+                    "warning": self._warning(
+                        code="fallback_timeout",
+                        message=f"{stage} timed out via Codex App; deterministic fallback applied.",
+                        recoverable=True,
+                        action_hint="retry_real_split",
+                    ),
+                }
+            return {
+                "ok": False,
+                "split_source": "fallback_error",
+                "warning": self._warning(
+                    code="fallback_error",
+                    message=f"{stage} failed via Codex App: {exc}",
+                    recoverable=True,
+                    action_hint="retry_real_split",
+                ),
+            }
+
     def _evaluate_split_drift(
         self,
         mode: str,
         task_context: dict[str, Any],
         split_payload: dict[str, Any],
+        thread_id: str | None = None,
     ) -> dict[str, Any]:
         planner = self._split_planner()
         prompt = planner.build_drift_evaluation_prompt(
@@ -637,7 +689,7 @@ class WorkerAdapter:
             task_context=task_context,
             split_payload=split_payload,
         )
-        call = self._run_split_codex_call(prompt, stage="drift_evaluation")
+        call = self._run_split_codex_call(prompt, stage="drift_evaluation", thread_id=thread_id)
         if not call.get("ok"):
             return {
                 "ok": False,
@@ -674,7 +726,11 @@ class WorkerAdapter:
                     )
                 ],
             }
-        return {"ok": True, "evaluation": parsed}
+        return {
+            "ok": True,
+            "evaluation": parsed,
+            "thread_id": call.get("thread_id"),
+        }
 
     def _fallback_split_response(
         self,
@@ -693,135 +749,56 @@ class WorkerAdapter:
             "drift_diagnostics": drift_diagnostics,
         }
 
-    def _real_split_with_drift(self, mode: str, task_context: dict[str, Any]) -> dict[str, Any]:
-        planner = self._split_planner()
-        strictness_order = ["standard", "guided", "strict"]
-        warnings: list[dict[str, Any]] = []
-        retry_feedback: dict[str, Any] | None = None
-        diagnostics: dict[str, Any] = {
-            "total_attempts": 0,
-            "drift_retry_count": 0,
-            "last_failed_criteria": [],
-            "last_drift_reasons": [],
-            "parent_chain_depth": int(task_context.get("parent_chain_depth", 0)),
-            "parent_chain_truncated": bool(task_context.get("parent_chain_truncated", False)),
-            "failure_stage": None,
+    def _real_split_with_drift(
+        self,
+        mode: str,
+        task_context: dict[str, Any],
+        progress_callback: Any | None = None,
+    ) -> dict[str, Any]:
+        from .split_graph import SplitState, build_split_graph
+
+        initial_state: SplitState = {
+            "mode": mode,
+            "task_context": task_context,
+            "thread_id": None,
+            "attempt": 1,
+            "strictness": "standard",
+            "retry_feedback": None,
+            "raw_stdout": "",
+            "parsed_generation": None,
+            "normalized_payload": None,
+            "drift_evaluation": None,
+            "warnings": [],
+            "diagnostics": {
+                "total_attempts": 0,
+                "drift_retry_count": 0,
+                "last_failed_criteria": [],
+                "last_drift_reasons": [],
+                "parent_chain_depth": int(task_context.get("parent_chain_depth", 0)),
+                "parent_chain_truncated": bool(task_context.get("parent_chain_truncated", False)),
+                "failure_stage": None,
+            },
+            "per_attempt_ms": [],
+            "result": None,
+            "terminal": False,
         }
-        for attempt, strictness in enumerate(strictness_order, start=1):
-            diagnostics["total_attempts"] = attempt
-            generation_prompt = planner.build_generation_prompt(
-                mode=mode,
-                task_context=task_context,
-                strictness=strictness,
-                retry_feedback=retry_feedback,
-            )
-            call = self._run_split_codex_call(generation_prompt, stage="split_generation")
-            if not call.get("ok"):
-                diagnostics["failure_stage"] = "generator"
-                if call.get("warning"):
-                    warnings.append(call["warning"])
-                return self._fallback_split_response(
-                    mode,
-                    task_context,
-                    split_source=call["split_source"],
-                    split_warnings=warnings,
-                    drift_diagnostics=diagnostics,
-                )
-            parsed_generation = planner.parse_generation_response(mode, call.get("stdout", ""))
-            if not isinstance(parsed_generation, dict):
-                diagnostics["failure_stage"] = "generator"
-                warnings.append(
-                    self._warning(
-                        code="fallback_parse",
-                        message="Split generation output could not be parsed; deterministic fallback applied.",
-                        recoverable=True,
-                        action_hint="retry_real_split",
-                    )
-                )
-                return self._fallback_split_response(
-                    mode,
-                    task_context,
-                    split_source="fallback_parse",
-                    split_warnings=warnings,
-                    drift_diagnostics=diagnostics,
-                )
-            try:
-                normalized_payload = self._normalize_split_payload(mode, parsed_generation)
-                self._validate_mode_limits(mode, normalized_payload)
-            except ValueError:
-                diagnostics["failure_stage"] = "generator"
-                warnings.append(
-                    self._warning(
-                        code="fallback_schema",
-                        message="Split generation schema/limits are invalid; deterministic fallback applied.",
-                        recoverable=True,
-                        action_hint="retry_real_split",
-                    )
-                )
-                return self._fallback_split_response(
-                    mode,
-                    task_context,
-                    split_source="fallback_schema",
-                    split_warnings=warnings,
-                    drift_diagnostics=diagnostics,
-                )
-
-            drift_result = self._evaluate_split_drift(mode, task_context, normalized_payload)
-            if not drift_result.get("ok"):
-                diagnostics["failure_stage"] = drift_result.get("failure_stage")
-                warnings.extend(self._normalize_split_warnings(drift_result.get("split_warnings", [])))
-                return self._fallback_split_response(
-                    mode,
-                    task_context,
-                    split_source=str(drift_result.get("split_source", "fallback_parse")),
-                    split_warnings=warnings,
-                    drift_diagnostics=diagnostics,
-                )
-
-            evaluation = drift_result["evaluation"]
-            if not bool(evaluation.get("is_drift", False)):
-                diagnostics["drift_retry_count"] = max(0, attempt - 1)
-                diagnostics["failure_stage"] = None
-                return {
-                    "split_source": "real",
-                    "split_result": normalized_payload,
-                    "split_warnings": warnings,
-                    "drift_diagnostics": diagnostics,
-                }
-
-            diagnostics["last_failed_criteria"] = list(evaluation.get("failed_criteria", []))
-            diagnostics["last_drift_reasons"] = list(evaluation.get("reasons", []))
-            if attempt < len(strictness_order):
-                warnings.append(
-                    self._warning(
-                        code=f"drift_detected_retry_{attempt}",
-                        message=f"Split drift detected; retrying with stricter prompt (attempt {attempt + 1}).",
-                        recoverable=True,
-                        action_hint="retry_real_split",
-                    )
-                )
-                retry_feedback = evaluation
-                continue
-
-        diagnostics["drift_retry_count"] = 2
-        diagnostics["failure_stage"] = None
-        warnings.append(
-            self._warning(
-                code="fallback_drift_exhausted",
-                message="Split drift persisted after retries; deterministic fallback applied.",
-                recoverable=True,
-                action_hint="edit_prompt_then_retry",
-            )
-        )
+        graph = build_split_graph(adapter=self, progress_callback=progress_callback)
+        compiled = graph.compile(checkpointer=self._checkpointer)
+        node_id = task_context.get("node_id", "unknown")
+        config = {"configurable": {"thread_id": f"split_{node_id}"}}
+        final_state = compiled.invoke(initial_state, config=config)
+        result = final_state.get("result")
+        if result is not None:
+            return result
         return self._fallback_split_response(
             mode,
             task_context,
-            split_source="fallback_drift_exhausted",
-            split_warnings=warnings,
-            drift_diagnostics=diagnostics,
+            split_source="fallback_error",
+            split_warnings=[],
+            drift_diagnostics=initial_state["diagnostics"],
         )
 
-    def split_node(self, task_context: dict[str, Any]) -> dict[str, Any]:
+    def split_node(self, task_context: dict[str, Any], progress_callback: Any | None = None) -> dict[str, Any]:
         mode = str(task_context.get("split_mode", "")).strip().lower()
         if mode not in {"walking_skeleton", "slice"}:
             raise ValueError("split_mode must be walking_skeleton or slice")
@@ -852,7 +829,7 @@ class WorkerAdapter:
                     "failure_stage": None,
                 },
             }
-        return self._real_split_with_drift(mode, task_context)
+        return self._real_split_with_drift(mode, task_context, progress_callback=progress_callback)
 
     def run_gate(self, task_context: dict[str, Any]) -> dict[str, Any]:
         worker = self._worker()

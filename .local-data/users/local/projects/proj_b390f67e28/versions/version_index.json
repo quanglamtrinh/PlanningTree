@@ -1,0 +1,45 @@
+{
+  "active_version_id": "v_3",
+  "versions": [
+    {
+      "version_id": "v_0",
+      "parent_version_id": null,
+      "snapshot_version": 1,
+      "trigger": "project_created",
+      "trigger_node_id": "NODE_ROOT",
+      "label": "Project initialized",
+      "created_at": "2026-03-05T07:46:39.051796+00:00",
+      "is_active": false
+    },
+    {
+      "version_id": "v_1",
+      "parent_version_id": "v_0",
+      "snapshot_version": 3,
+      "trigger": "split_node",
+      "trigger_node_id": "NODE_ROOT",
+      "label": "Split Root (walking_skeleton)",
+      "created_at": "2026-03-05T07:48:29.007913+00:00",
+      "is_active": false
+    },
+    {
+      "version_id": "v_2",
+      "parent_version_id": "v_1",
+      "snapshot_version": 4,
+      "trigger": "split_node",
+      "trigger_node_id": "NODE_f9bb13dabc",
+      "label": "Split 1.A \u00b7 Fake Walk Phase (slice)",
+      "created_at": "2026-03-05T07:50:14.916314+00:00",
+      "is_active": false
+    },
+    {
+      "version_id": "v_3",
+      "parent_version_id": "v_2",
+      "snapshot_version": 5,
+      "trigger": "split_node",
+      "trigger_node_id": "NODE_e3b18e7cda",
+      "label": "Split 1.A.1 \u00b7 Stub Project Scaffold (slice)",
+      "created_at": "2026-03-05T08:05:37.820075+00:00",
+      "is_active": true
+    }
+  ]
+}

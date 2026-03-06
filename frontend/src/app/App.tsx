@@ -13,6 +13,7 @@ import { applyIncomingEvent, initialWsState } from "../store";
 import { createSseManager, type SseStatus } from "../sseManager";
 import { resolveSelectedNodeId } from "../selection";
 import { WorkflowGraph } from "../features/graph/WorkflowGraph";
+import { BreadcrumbView } from "../features/breadcrumb/BreadcrumbView";
 import { ReconfirmationPanel } from "../features/reconfirmation/ReconfirmationPanel";
 import { VersionNavigator } from "../features/version-navigator/VersionNavigator";
 
@@ -132,6 +133,7 @@ export function App() {
   const [showSuperseded, setShowSuperseded] = useState(false);
   const [collapseOverrides, setCollapseOverrides] = useState<Record<string, boolean>>({});
   const [isGraphFullscreen, setIsGraphFullscreen] = useState(false);
+  const [breadcrumbNodeId, setBreadcrumbNodeId] = useState<string | null>(null);
 
   // Theme
   const [theme, setTheme] = useState<ThemeId>(() => {
@@ -627,10 +629,10 @@ export function App() {
         </section>
       ) : null}
 
-      <section className="panel control-rack">
+      <div className="control-rack">
         <div className="rack-row">
           <label>
-            Selected Project
+            Project:
             <select
               value={selectedProjectId || NEW_PROJECT_OPTION}
               onChange={(e) => {
@@ -653,7 +655,7 @@ export function App() {
           </label>
           {isCreatingNewProject ? (
             <label>
-              Project Name
+              Name:
               <input value={newProjectName} onChange={(e) => setNewProjectName(e.target.value)} />
             </label>
           ) : null}
@@ -661,114 +663,78 @@ export function App() {
         <div className="rack-actions">
           {isCreatingNewProject ? <button className="btn-primary" onClick={handleCreateProject}>Create Project</button> : null}
           <button onClick={handleCreateNode} disabled={!selectedProjectId || isCreatingNode || isPreviewMode}>
-            {isCreatingNode ? "Creating..." : "Create Node"}
+            {isCreatingNode ? "Creating…" : "Create Node"}
           </button>
           <button
             className="btn-primary"
             onClick={() => void handlePlanGates()}
             disabled={!selectedProjectId || !selectedNode || planningNodeId !== null || isPreviewMode}
           >
-            {planningNodeId ? "Planning..." : "Plan Gates"}
+            {planningNodeId ? "Planning…" : "Plan Gates"}
           </button>
           <button
             className="btn-primary"
             onClick={() => void handleRunFirstGate()}
             disabled={!selectedProjectId || !selectedNode || isRunningGate || isPreviewMode}
           >
-            {isRunningGate ? "Running Gate..." : "Run First Gate"}
+            {isRunningGate ? "Running…" : "Run Gate"}
           </button>
           <button
             onClick={handleRollback}
             disabled={!snapshot?.tree_state.current_gate_id || isRollingBack || isPreviewMode}
           >
-            {isRollingBack ? "Rolling Back..." : "Rollback Current Gate"}
+            {isRollingBack ? "Rolling Back…" : "Rollback"}
           </button>
           <button onClick={handleResetProject} disabled={!selectedProjectId || isResettingProject || isPreviewMode}>
-            {isResettingProject ? "Resetting..." : "Reset Project"}
+            {isResettingProject ? "Resetting…" : "Reset"}
           </button>
         </div>
-        {isRunningGate ? <p data-testid="action-loading-run-gate">Running gate request...</p> : null}
-        {isPreviewMode ? <p className="hint-warning">Preview mode: mutation actions are disabled.</p> : null}
-        {selectedNodeNeedsReplan ? (
-          <p className="hint-warning">Selected node is `needs_replan`; run Plan Gates first.</p>
-        ) : null}
-      </section>
+        {isPreviewMode ? <span className="hint-warning">Preview — mutations disabled</span> : null}
+        {selectedNodeNeedsReplan ? <span className="hint-warning">Needs replan — run Plan Gates first</span> : null}
+      </div>
 
       <main className="workspace-shell">
         <section className={`tree-panel${isGraphFullscreen ? " tree-panel--fullscreen" : ""}`}>
-          <div className="tree-panel-header">
-            <h2>Conversation Tree</h2>
-            <div className="branch-chips">
-              {branchChips.map((chip) => (
-                <span key={chip} className="chip">
-                  {chip}
-                </span>
-              ))}
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span className="nodes-pill">{nodes.length} nodes</span>
-              <button
-                type="button"
-                className="graph-fullscreen-btn"
-                title={isGraphFullscreen ? "Exit fullscreen (Esc)" : "Expand graph to fullscreen"}
-                aria-label={isGraphFullscreen ? "Exit fullscreen" : "Fullscreen"}
-                onClick={() => setIsGraphFullscreen((v) => !v)}
-              >
-                {isGraphFullscreen ? (
-                  /* collapse icon */
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                    <polyline points="4 14 10 14 10 20" />
-                    <polyline points="20 10 14 10 14 4" />
-                    <line x1="10" y1="14" x2="3" y2="21" />
-                    <line x1="21" y1="3" x2="14" y2="10" />
-                  </svg>
-                ) : (
-                  /* expand icon */
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                    <polyline points="15 3 21 3 21 9" />
-                    <polyline points="9 21 3 21 3 15" />
-                    <line x1="21" y1="3" x2="14" y2="10" />
-                    <line x1="3" y1="21" x2="10" y2="14" />
-                  </svg>
-                )}
-              </button>
-            </div>
-          </div>
-          <div className="panel-toolbar">
-            <button type="button" onClick={() => setShowSuperseded((value) => !value)}>
-              {showSuperseded ? "Hide superseded" : "Show superseded"}
-            </button>
-          </div>
-          <WorkflowGraph
-            nodes={nodes}
-            currentNodeId={currentNodeId}
-            selectedNodeId={effectiveSelectedNodeId}
-            onNodeClick={(nodeId) => setSelectedNodeId(nodeId)}
-            collapseOverrides={collapseOverrides}
-            onToggleCollapse={handleToggleCollapse}
-            onVisibleSelectionFallback={(nodeId) => {
-              if (nodeId !== selectedNodeId) {
-                setSelectedNodeId(nodeId);
-              }
-            }}
-            showSuperseded={showSuperseded}
-            isFullscreen={isGraphFullscreen}
-            snapshot={snapshot}
-            splitWarnings={splitWarnings}
-            splitLoadingMode={splitLoadingMode}
-            isSavingPrompt={isSavingPrompt}
-            planningNodeId={planningNodeId}
-            isPreviewMode={isPreviewMode}
-            onSplitNode={async (mode, promptOverride) => {
-              await handleSplit(mode, promptOverride);
-            }}
-            onPlanGates={async () => {
-              await handlePlanGates();
-            }}
-            onFinishTask={handleFinishTask}
-            onSavePrompt={handleSaveNodePrompt}
-            onRetrySplit={handleRetrySplit}
-          />
+          {breadcrumbNodeId ? (
+            <BreadcrumbView
+              nodeId={breadcrumbNodeId}
+              nodes={nodes}
+              onBack={() => setBreadcrumbNodeId(null)}
+            />
+          ) : (
+            <WorkflowGraph
+              nodes={nodes}
+              currentNodeId={currentNodeId}
+              selectedNodeId={effectiveSelectedNodeId}
+              onNodeClick={(nodeId) => setSelectedNodeId(nodeId)}
+              collapseOverrides={collapseOverrides}
+              onToggleCollapse={handleToggleCollapse}
+              onVisibleSelectionFallback={(nodeId) => {
+                if (nodeId !== selectedNodeId) {
+                  setSelectedNodeId(nodeId);
+                }
+              }}
+              showSuperseded={showSuperseded}
+              isFullscreen={isGraphFullscreen}
+              snapshot={snapshot}
+              splitWarnings={splitWarnings}
+              splitLoadingMode={splitLoadingMode}
+              isSavingPrompt={isSavingPrompt}
+              planningNodeId={planningNodeId}
+              isPreviewMode={isPreviewMode}
+              onSplitNode={async (mode, promptOverride) => {
+                await handleSplit(mode, promptOverride);
+              }}
+              onPlanGates={async () => {
+                await handlePlanGates();
+              }}
+              onFinishTask={handleFinishTask}
+              onSavePrompt={handleSaveNodePrompt}
+              onRetrySplit={handleRetrySplit}
+              onOpenBreadcrumb={(nodeId) => setBreadcrumbNodeId(nodeId)}
+              onToggleFullscreen={() => setIsGraphFullscreen((v) => !v)}
+            />
+          )}
         </section>
 
       </main>
@@ -783,25 +749,7 @@ export function App() {
         onReturnToLive={handleReturnToLive}
       />
 
-      <ReconfirmationPanel
-        reconfirmations={reconfirmations}
-        onSelectNode={(nodeId) => setSelectedNodeId(nodeId)}
-        onReplanNode={async (nodeId) => {
-          await handlePlanGates(nodeId);
-        }}
-        planningNodeId={planningNodeId}
-      />
-
-      <section className="debug-grid">
-        <section className="panel">
-          <h3>Events ({wsState.events.length})</h3>
-          <pre className="log-box">{JSON.stringify(wsState.events.slice(-10), null, 2)}</pre>
-        </section>
-        <section className="panel">
-          <h3>Action Logs</h3>
-          <pre className="log-box">{logs.join("\n")}</pre>
-        </section>
-      </section>
     </div>
+
   );
 }

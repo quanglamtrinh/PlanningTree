@@ -57,6 +57,8 @@ type Props = {
   onFinishTask: () => Promise<void>;
   onSavePrompt: (prompt: string) => Promise<void>;
   onRetrySplit: () => Promise<void>;
+  onOpenBreadcrumb: (nodeId: string) => void;
+  onToggleFullscreen: () => void;
 };
 
 function statusColor(status: string): string {
@@ -105,6 +107,7 @@ type GraphNodeData = {
   onSplitNode: (mode: "walking_skeleton" | "slice") => void;
   onFinishTask: () => void;
   onMenuOpen: (nodeId: string | null) => void;
+  onOpenBreadcrumb: (nodeId: string) => void;
 };
 
 type SafeNode = {
@@ -347,6 +350,7 @@ type NodeActionMenuProps = {
   onSplitNode: (mode: "walking_skeleton" | "slice") => void;
   onFinishTask: () => void;
   onMenuOpen: (nodeId: string | null) => void;
+  onOpenBreadcrumb: (nodeId: string) => void;
 };
 
 function NodeActionMenu({
@@ -358,18 +362,19 @@ function NodeActionMenu({
   onSplitNode,
   onFinishTask,
   onMenuOpen,
+  onOpenBreadcrumb,
 }: NodeActionMenuProps) {
   const [open, setOpen] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
 
-  /* Close on click outside — wrapperRef covers both badge and dropdown */
+  /* Close on click outside — use capture phase so ReactFlow doesn't swallow the event */
   useEffect(() => {
     if (!open) return;
     const handler = (e: MouseEvent) => {
       if (!wrapperRef.current?.contains(e.target as Node)) setOpen(false);
     };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
+    document.addEventListener("mousedown", handler, true);
+    return () => document.removeEventListener("mousedown", handler, true);
   }, [open]);
 
   /* Elevate / lower ReactFlow node z-index when menu toggles */
@@ -401,11 +406,11 @@ function NodeActionMenu({
         </svg>
       </button>
 
-      {/* Inline dropdown — opens to the left/above badge, stays attached to node */}
+      {/* Inline dropdown — opens upward above the badge so it doesn't overlap the node */}
       {open && (
         <div
           className="node-action-dropdown"
-          style={{ position: "absolute", bottom: 0, right: "calc(100% + 10px)" }}
+          style={{ position: "absolute", bottom: 0, left: "calc(100% + 8px)" }}
           onClick={(e) => e.stopPropagation()}
         >
           <div className="node-action-dropdown__header">Split this node</div>
@@ -447,6 +452,18 @@ function NodeActionMenu({
                 {isPlanning ? "Closing…" : "Finish Task"}
               </span>
               <span className="node-action-item__desc">Mark node as complete</span>
+            </div>
+          </button>
+          <div className="node-action-divider" />
+          <div className="node-action-dropdown__header">Navigate</div>
+          <button
+            className="node-action-item node-action-item--breadcrumb"
+            onClick={() => { setOpen(false); onOpenBreadcrumb(nodeId); }}
+          >
+            <span className="node-action-item__icon">🗺</span>
+            <div className="node-action-item__body">
+              <span className="node-action-item__label">Breadcrumb View</span>
+              <span className="node-action-item__desc">Open node in breadcrumb view</span>
             </div>
           </button>
         </div>
@@ -640,6 +657,7 @@ function WorkflowNode(props: NodeProps<GraphNodeData>) {
         onSplitNode={data.onSplitNode}
         onFinishTask={data.onFinishTask}
         onMenuOpen={data.onMenuOpen}
+        onOpenBreadcrumb={data.onOpenBreadcrumb}
       />
       <Handle
         type="source"
@@ -731,6 +749,8 @@ export function WorkflowGraph({
   onFinishTask,
   onSavePrompt,
   onRetrySplit,
+  onOpenBreadcrumb,
+  onToggleFullscreen,
 }: Props) {
   const edgeColor = useCssVar("--color-edge", "#b34e12");
   const graphBg = useCssVar("--color-graph-bg", "#d9cfc2");
@@ -751,6 +771,9 @@ export function WorkflowGraph({
   const handleMenuOpen = useCallback((nodeId: string | null) => {
     setOpenMenuNodeId(nodeId);
   }, []);
+  const handleOpenBreadcrumb = useCallback((nodeId: string) => {
+    onOpenBreadcrumb(nodeId);
+  }, [onOpenBreadcrumb]);
   const safeNodes = useMemo(() => {
     const seen = new Set<string>();
     const normalized: SafeNode[] = [];
@@ -1012,6 +1035,7 @@ export function WorkflowGraph({
               void onSplitNode(mode),
             onFinishTask: () => void onFinishTask(),
             onMenuOpen: handleMenuOpen,
+            onOpenBreadcrumb: handleOpenBreadcrumb,
           },
           /* Elevate this node when its action menu is open so the
              inline dropdown renders above all other ReactFlow nodes */
@@ -1035,6 +1059,7 @@ export function WorkflowGraph({
       onSplitNode,
       onFinishTask,
       handleMenuOpen,
+      handleOpenBreadcrumb,
       openMenuNodeId,
     ]
   );
@@ -1099,11 +1124,39 @@ export function WorkflowGraph({
           },
         }}
         onNodeClick={(_, node) => onNodeClick(node.id)}
+        onPaneClick={() => setOpenMenuNodeId(null)}
       >
         <AutoFitOverview fitKey={fitKey} />
         <FitToFocused pendingFocusRef={pendingFocusRef} />
         <Background color={bgDotColor} gap={24} size={0.9} />
         <Controls />
+
+        {/* ── Fullscreen toggle (top-left corner) ── */}
+        <Panel position="top-left">
+          <button
+            type="button"
+            className="graph-fullscreen-btn"
+            title={isFullscreen ? "Exit fullscreen (Esc)" : "Expand to fullscreen"}
+            aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+            onClick={onToggleFullscreen}
+          >
+            {isFullscreen ? (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="4 14 10 14 10 20" />
+                <polyline points="20 10 14 10 14 4" />
+                <line x1="10" y1="14" x2="3" y2="21" />
+                <line x1="21" y1="3" x2="14" y2="10" />
+              </svg>
+            ) : (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="15 3 21 3 21 9" />
+                <polyline points="9 21 3 21 3 15" />
+                <line x1="21" y1="3" x2="14" y2="10" />
+                <line x1="3" y1="21" x2="10" y2="14" />
+              </svg>
+            )}
+          </button>
+        </Panel>
 
         {/* ── In-graph detail panel ── */}
         {focusedNodeId ? (() => {
