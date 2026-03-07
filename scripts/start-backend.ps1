@@ -1,9 +1,7 @@
 param(
     [string]$HostAddress = "127.0.0.1",
     [int]$Port = 8000,
-    [string]$WorkerMode = "real_codex_cli",
     [string]$InterpreterMode = "stub",
-    [string]$SplitSource = "real",
     [string]$CodexCmd = "",
     [string]$DataRoot = ""
 )
@@ -17,9 +15,7 @@ if ([string]::IsNullOrWhiteSpace($DataRoot)) {
     $DataRoot = Join-Path $repoRoot ".local-data"
 }
 
-$env:PLANNINGTREE_WORKER_MODE = $WorkerMode
 $env:PLANNINGTREE_INTERPRETER_MODE = $InterpreterMode
-$env:PLANNINGTREE_SPLIT_SOURCE = $SplitSource
 $env:PLANNINGTREE_DATA_ROOT = $DataRoot
 
 if ([string]::IsNullOrWhiteSpace($CodexCmd)) {
@@ -46,5 +42,5 @@ if ([string]::IsNullOrWhiteSpace($CodexCmd)) {
 
 $env:PLANNINGTREE_CODEX_CMD = $CodexCmd
 
-Write-Host "[backend] worker_mode=$WorkerMode split_source=$SplitSource interpreter_mode=$InterpreterMode codex_cmd=$CodexCmd data_root=$DataRoot"
+Write-Host "[backend] interpreter_mode=$InterpreterMode codex_cmd=$CodexCmd data_root=$DataRoot"
 python -m uvicorn backend.main:app --host $HostAddress --port $Port

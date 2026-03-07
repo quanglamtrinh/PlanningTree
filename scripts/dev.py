@@ -38,9 +38,7 @@ def main() -> int:
     parser.add_argument("--frontend-port", type=int, default=5173)
     parser.add_argument("--backend-host", default="127.0.0.1")
     parser.add_argument("--frontend-host", default="127.0.0.1")
-    parser.add_argument("--worker-mode", default="real_codex_cli")
     parser.add_argument("--interpreter-mode", default="stub")
-    parser.add_argument("--split-source", default="real")
     parser.add_argument("--codex-cmd", default="")
     args = parser.parse_args()
 
@@ -48,9 +46,7 @@ def main() -> int:
     data_root = repo_root / ".local-data"
 
     backend_env = os.environ.copy()
-    backend_env.setdefault("PLANNINGTREE_WORKER_MODE", args.worker_mode)
     backend_env.setdefault("PLANNINGTREE_INTERPRETER_MODE", args.interpreter_mode)
-    backend_env.setdefault("PLANNINGTREE_SPLIT_SOURCE", args.split_source)
     backend_env.setdefault("PLANNINGTREE_DATA_ROOT", str(data_root))
     codex_cmd = resolve_codex_cmd(args.codex_cmd)
     backend_env.setdefault("PLANNINGTREE_CODEX_CMD", codex_cmd)

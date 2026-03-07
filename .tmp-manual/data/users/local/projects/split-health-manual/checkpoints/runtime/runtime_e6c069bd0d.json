@@ -1,0 +1,10 @@
+{
+  "checkpoint_id": "runtime_e6c069bd0d",
+  "created_at": "2026-03-06T22:55:26.702846+00:00",
+  "payload": {
+    "action": "create_project",
+    "payload": {
+      "name": "Split Health Manual"
+    }
+  }
+}

@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import copy
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -28,9 +29,295 @@ class Storage:
         self.projects_root = self.data_root / "users" / "local" / "projects"
         self.projects_root.mkdir(parents=True, exist_ok=True)
         self.logger = get_logger("planningtree.storage")
+        self.sync_project_folder_names()
+
+    def _folder_root(self, folder_name: str) -> Path:
+        return self.projects_root / folder_name
+
+    def _read_json_if_exists(self, path: Path) -> dict[str, Any] | None:
+        if not path.exists():
+            return None
+        try:
+            return self._read_json(path)
+        except Exception:
+            return None
+
+    def _project_record_for_dir(self, project_dir: Path) -> dict[str, Any] | None:
+        if not project_dir.is_dir():
+            return None
+        meta = self._read_json_if_exists(project_dir / "meta.json") or {}
+        snapshot = self._read_json_if_exists(project_dir / "state.json") or {}
+        project = snapshot.get("project", {}) if isinstance(snapshot, dict) else {}
+        if not isinstance(project, dict):
+            project = {}
+        project_id = str(meta.get("project_id") or project.get("id") or project_dir.name).strip()
+        name = str(meta.get("name") or project.get("name") or project_dir.name).strip()
+        workspace_root = (
+            meta.get("workspace_root")
+            or project.get("workspace_base_root")
+            or project.get("workspace_root")
+        )
+        project_workspace_root = meta.get("project_workspace_root")
+        if not project_workspace_root and project.get("workspace_base_root"):
+            project_workspace_root = project.get("workspace_root")
+        created_at = meta.get("created_at") or project.get("created_at")
+        schema_version = meta.get("schema_version") or snapshot.get("schema_version") or CURRENT_SCHEMA_VERSION
+        return {
+            "path": project_dir,
+            "folder_name": project_dir.name,
+            "project_id": project_id,
+            "name": name or project_dir.name,
+            "workspace_root": workspace_root,
+            "project_workspace_root": project_workspace_root,
+            "created_at": created_at,
+            "schema_version": schema_version,
+            "meta": meta,
+        }
+
+    def _project_records(self) -> list[dict[str, Any]]:
+        records: list[dict[str, Any]] = []
+        for item in sorted(self.projects_root.glob("*")):
+            record = self._project_record_for_dir(item)
+            if record is not None:
+                records.append(record)
+        return records
+
+    def _slugify_project_name(self, name: str) -> str:
+        normalized = unicodedata.normalize("NFKD", str(name or ""))
+        ascii_name = normalized.encode("ascii", "ignore").decode("ascii")
+        slug = re.sub(r"[^a-zA-Z0-9]+", "-", ascii_name).strip("-").lower()
+        slug = slug[:64].strip("-")
+        return slug or "project"
+
+    def _allocate_folder_name(
+        self,
+        name: str,
+        *,
+        reserved: set[str] | None = None,
+        current_path: Path | None = None,
+    ) -> str:
+        base = self._slugify_project_name(name)
+        reserved_names = {item.lower() for item in (reserved or set())}
+        candidate = base
+        suffix = 2
+        while True:
+            candidate_path = self._folder_root(candidate)
+            candidate_taken = candidate.lower() in reserved_names
+            if current_path is not None and current_path.name == candidate:
+                candidate_taken = False
+            if not candidate_taken and (
+                not candidate_path.exists()
+                or (current_path is not None and candidate_path.resolve() == current_path.resolve())
+            ):
+                return candidate
+            candidate = f"{base}-{suffix}"
+            suffix += 1
+
+    def _write_project_meta(
+        self,
+        project_dir: Path,
+        *,
+        project_id: str,
+        name: str,
+        workspace_root: str | None,
+        project_workspace_root: str | None,
+        created_at: str | None,
+        schema_version: str | None,
+        folder_name: str,
+    ) -> None:
+        existing_meta = self._read_json_if_exists(project_dir / "meta.json") or {}
+        payload = dict(existing_meta)
+        payload["project_id"] = project_id
+        payload["name"] = name
+        payload["workspace_root"] = workspace_root or payload.get("workspace_root", "")
+        payload["project_workspace_root"] = (
+            project_workspace_root
+            or payload.get("project_workspace_root", "")
+        )
+        payload["created_at"] = created_at or payload.get("created_at") or utc_now()
+        payload["schema_version"] = str(schema_version or payload.get("schema_version") or CURRENT_SCHEMA_VERSION)
+        payload["folder_name"] = folder_name
+        self._atomic_write_json(project_dir / "meta.json", payload)
+
+    def _same_resolved_path(self, left: str | None, right: str | None) -> bool:
+        if not isinstance(left, str) or not left.strip():
+            return False
+        if not isinstance(right, str) or not right.strip():
+            return False
+        try:
+            left_resolved = resolve_abs_path(left)
+            right_resolved = resolve_abs_path(right)
+        except Exception:
+            return False
+        if os.name == "nt":
+            return left_resolved.casefold() == right_resolved.casefold()
+        return left_resolved == right_resolved
+
+    def _resolve_project_workspace_root(self, workspace_root: str, folder_name: str) -> str:
+        base_root = resolve_abs_path(workspace_root)
+        base_path = Path(base_root)
+        normalized_folder_name = str(folder_name or "").strip() or "project"
+        if base_path.name.casefold() == normalized_folder_name.casefold():
+            return str(base_path)
+        return str((base_path / normalized_folder_name).resolve())
+
+    def project_workspace_base_root(
+        self,
+        project_id: str,
+        snapshot: dict[str, Any] | None = None,
+    ) -> str:
+        project_snapshot = snapshot if isinstance(snapshot, dict) else None
+        project = project_snapshot.get("project", {}) if isinstance(project_snapshot, dict) else {}
+        if not isinstance(project, dict):
+            project = {}
+        raw_base_root = project.get("workspace_base_root")
+        if isinstance(raw_base_root, str) and raw_base_root.strip():
+            return resolve_abs_path(raw_base_root)
+        meta = self._read_json_if_exists(self._meta_path(project_id)) or {}
+        meta_base_root = meta.get("workspace_root")
+        if isinstance(meta_base_root, str) and meta_base_root.strip():
+            return resolve_abs_path(meta_base_root)
+        raw_workspace_root = project.get("workspace_root")
+        if isinstance(raw_workspace_root, str) and raw_workspace_root.strip():
+            return resolve_abs_path(raw_workspace_root)
+        return ""
+
+    def project_workspace_root(
+        self,
+        project_id: str,
+        *,
+        snapshot: dict[str, Any] | None = None,
+        ensure_exists: bool = False,
+    ) -> str:
+        project_snapshot = snapshot if isinstance(snapshot, dict) else None
+        project = project_snapshot.get("project", {}) if isinstance(project_snapshot, dict) else {}
+        if not isinstance(project, dict):
+            project = {}
+
+        folder_name = self.project_root(project_id).name
+        base_root = self.project_workspace_base_root(project_id, snapshot=project_snapshot)
+        meta = self._read_json_if_exists(self._meta_path(project_id)) or {}
+
+        meta_project_root = meta.get("project_workspace_root")
+        resolved_project_root = ""
+        if isinstance(meta_project_root, str) and meta_project_root.strip():
+            resolved_project_root = resolve_abs_path(meta_project_root)
+        else:
+            raw_workspace_root = project.get("workspace_root")
+            if isinstance(raw_workspace_root, str) and raw_workspace_root.strip():
+                resolved_current = resolve_abs_path(raw_workspace_root)
+                if project.get("workspace_base_root"):
+                    resolved_project_root = resolved_current
+                elif base_root and self._same_resolved_path(resolved_current, base_root):
+                    resolved_project_root = self._resolve_project_workspace_root(base_root, folder_name)
+                else:
+                    resolved_project_root = resolved_current
+            elif base_root:
+                resolved_project_root = self._resolve_project_workspace_root(base_root, folder_name)
+
+        if ensure_exists and resolved_project_root:
+            Path(resolved_project_root).mkdir(parents=True, exist_ok=True)
+        return resolved_project_root
+
+    def sync_project_folder_names(self) -> list[dict[str, str]]:
+        records = self._project_records()
+        if not records:
+            return []
+
+        reserved_names: set[str] = set()
+        rename_plans: list[tuple[Path, Path, Path, dict[str, Any]]] = []
+        meta_targets: list[tuple[Path, dict[str, Any], str]] = []
+
+        for index, record in enumerate(records):
+            current_path = Path(record["path"])
+            desired_name = self._allocate_folder_name(
+                str(record.get("name") or current_path.name),
+                reserved=reserved_names,
+                current_path=current_path,
+            )
+            reserved_names.add(desired_name.lower())
+            if current_path.name != desired_name:
+                temp_path = self._folder_root(
+                    f"__rename__{index}_{self._slugify_project_name(str(record.get('project_id') or current_path.name))}"
+                )
+                while temp_path.exists():
+                    temp_path = self._folder_root(f"{temp_path.name}_next")
+                rename_plans.append((current_path, temp_path, self._folder_root(desired_name), record))
+            else:
+                meta_targets.append((current_path, record, desired_name))
+
+        moved_to_temp: list[tuple[Path, Path, Path, dict[str, Any]]] = []
+        moved_to_final: list[tuple[Path, Path, Path, dict[str, Any]]] = []
+        try:
+            for src, temp, dest, record in rename_plans:
+                os.replace(src, temp)
+                moved_to_temp.append((src, temp, dest, record))
+            for src, temp, dest, record in rename_plans:
+                os.replace(temp, dest)
+                moved_to_final.append((src, temp, dest, record))
+                meta_targets.append((dest, record, dest.name))
+        except Exception:
+            for src, _temp, dest, _record in reversed(moved_to_final):
+                if dest.exists() and not src.exists():
+                    os.replace(dest, src)
+            for src, temp, _dest, _record in reversed(moved_to_temp):
+                if temp.exists() and not src.exists():
+                    os.replace(temp, src)
+            raise
+
+        for project_dir, record, folder_name in meta_targets:
+            self._write_project_meta(
+                project_dir,
+                project_id=str(record.get("project_id") or project_dir.name),
+                name=str(record.get("name") or project_dir.name),
+                workspace_root=(
+                    str(record.get("workspace_root"))
+                    if record.get("workspace_root") is not None
+                    else None
+                ),
+                project_workspace_root=(
+                    str(record.get("project_workspace_root"))
+                    if record.get("project_workspace_root") is not None
+                    else None
+                ),
+                created_at=(
+                    str(record.get("created_at"))
+                    if record.get("created_at") is not None
+                    else None
+                ),
+                schema_version=(
+                    str(record.get("schema_version"))
+                    if record.get("schema_version") is not None
+                    else None
+                ),
+                folder_name=folder_name,
+            )
+
+        changes: list[dict[str, str]] = []
+        for src, _temp, dest, record in moved_to_final:
+            change = {
+                "project_id": str(record.get("project_id") or src.name),
+                "project_name": str(record.get("name") or src.name),
+                "old_folder_name": src.name,
+                "new_folder_name": dest.name,
+            }
+            changes.append(change)
+            self.logger.info(
+                "project_folder_renamed",
+                extra=change,
+            )
+        return changes
 
     def project_root(self, project_id: str) -> Path:
-        return self.projects_root / project_id
+        direct_path = self._folder_root(project_id)
+        if direct_path.exists():
+            direct_record = self._project_record_for_dir(direct_path)
+            if direct_record is None or str(direct_record.get("project_id") or "") == project_id:
+                return direct_path
+        for record in self._project_records():
+            if str(record.get("project_id") or "") == project_id:
+                return Path(record["path"])
+        return direct_path
 
     def build_gate_artifact_target(
         self,
@@ -263,13 +550,12 @@ class Storage:
             if int(event.get("seq", 0)) not in existing_seqs
         ]
 
-    def _ensure_project_files(self, project_id: str) -> None:
-        root = self.project_root(project_id)
+    def _ensure_project_files_in(self, root: Path) -> None:
         root.mkdir(parents=True, exist_ok=True)
-        self._tx_dir(project_id).mkdir(parents=True, exist_ok=True)
-        self._checkpoint_state_dir(project_id).mkdir(parents=True, exist_ok=True)
-        self._runtime_checkpoint_dir(project_id).mkdir(parents=True, exist_ok=True)
-        self._versions_dir(project_id).mkdir(parents=True, exist_ok=True)
+        (root / "tx").mkdir(parents=True, exist_ok=True)
+        (root / "checkpoints" / "state").mkdir(parents=True, exist_ok=True)
+        (root / "checkpoints" / "runtime").mkdir(parents=True, exist_ok=True)
+        (root / "versions").mkdir(parents=True, exist_ok=True)
         for relative in [
             "audit.ndjson",
             "decisions.ndjson",
@@ -279,6 +565,9 @@ class Storage:
             file_path = root / relative
             if not file_path.exists():
                 file_path.write_text("", encoding="utf-8")
+
+    def _ensure_project_files(self, project_id: str) -> None:
+        self._ensure_project_files_in(self.project_root(project_id))
 
     def create_project(
         self,
@@ -306,7 +595,14 @@ class Storage:
             normalized_root_context["why"] = normalized_why
 
         project_id = new_id("proj")
-        self._ensure_project_files(project_id)
+        folder_name = self._allocate_folder_name(name)
+        project_root = self._folder_root(folder_name)
+        self._ensure_project_files_in(project_root)
+        project_workspace_root = self._resolve_project_workspace_root(
+            resolved_workspace,
+            folder_name,
+        )
+        Path(project_workspace_root).mkdir(parents=True, exist_ok=True)
 
         root_node = {
             "id": "NODE_ROOT",
@@ -335,7 +631,8 @@ class Storage:
             "project": {
                 "id": project_id,
                 "name": name,
-                "workspace_root": resolved_workspace,
+                "workspace_root": project_workspace_root,
+                "workspace_base_root": resolved_workspace,
                 "created_at": utc_now(),
                 "why": normalized_why,
             },
@@ -353,7 +650,7 @@ class Storage:
                 "recent_facts": [],
                 "active_assumptions": [],
                 "current_scope_fence": {
-                    "allowed_paths": [resolved_workspace],
+                    "allowed_paths": [project_workspace_root],
                     "forbidden_paths": [],
                 },
                 "sibling_contract_snapshots": [],
@@ -369,35 +666,35 @@ class Storage:
             "updated_at": utc_now(),
         }
         snapshot = self._normalize_snapshot(snapshot)
-        self._atomic_write_json(self._state_path(project_id), snapshot)
-        meta = {
-            "project_id": project_id,
-            "name": name,
-            "workspace_root": resolved_workspace,
-            "created_at": snapshot["project"]["created_at"],
-            "schema_version": CURRENT_SCHEMA_VERSION,
-        }
-        self._atomic_write_json(self._meta_path(project_id), meta)
+        self._atomic_write_json(project_root / "state.json", snapshot)
+        self._write_project_meta(
+            project_root,
+            project_id=project_id,
+            name=name,
+            workspace_root=resolved_workspace,
+            project_workspace_root=project_workspace_root,
+            created_at=str(snapshot["project"]["created_at"]),
+            schema_version=CURRENT_SCHEMA_VERSION,
+            folder_name=folder_name,
+        )
         self.ensure_version_repository(project_id, snapshot=snapshot)
         return project_id
 
     def list_projects(self) -> list[dict[str, Any]]:
         results: list[dict[str, Any]] = []
-        for item in sorted(self.projects_root.glob("*")):
-            if not item.is_dir():
-                continue
-            project_id = item.name
-            state_path = self._state_path(project_id)
-            meta_path = self._meta_path(project_id)
-            if not state_path.exists() or not meta_path.exists():
+        for record in self._project_records():
+            item = Path(record["path"])
+            project_id = str(record.get("project_id") or item.name)
+            state_path = item / "state.json"
+            if not state_path.exists():
                 continue
             snapshot = self.load_snapshot(project_id)
-            meta = self._read_json(meta_path)
             results.append(
                 {
                     "project_id": project_id,
-                    "name": meta.get("name"),
-                    "workspace_root": meta.get("workspace_root"),
+                    "name": record.get("name"),
+                    "folder_name": item.name,
+                    "workspace_root": record.get("workspace_root"),
                     "snapshot_version": snapshot.get("snapshot_version", 0),
                     "last_audit_seq": snapshot.get("last_audit_seq", 0),
                     "current_node_id": snapshot["tree_state"].get("current_node_id"),

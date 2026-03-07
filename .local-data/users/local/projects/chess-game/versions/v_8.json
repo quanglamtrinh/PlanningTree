@@ -1,0 +1,1028 @@
+{
+  "schema_version": "1",
+  "snapshot_version": 9,
+  "last_audit_seq": 26,
+  "project": {
+    "id": "proj_cc791e3d25",
+    "name": "chess game",
+    "workspace_root": "C:\\Users\\Thong\\PlanningTree\\PlanningTreeCodex",
+    "created_at": "2026-03-06T18:35:52.847146+00:00",
+    "why": ""
+  },
+  "persistent_layer": {
+    "original_intent": "chess game",
+    "root_prompt": "chess game",
+    "root_context": {},
+    "master_contract": null,
+    "decisions": [],
+    "adrs": [],
+    "open_questions": [],
+    "node_summaries": []
+  },
+  "working_layer": {
+    "recent_facts": [],
+    "active_assumptions": [],
+    "current_scope_fence": {
+      "allowed_paths": [
+        "C:\\Users\\Thong\\PlanningTree\\PlanningTreeCodex"
+      ],
+      "forbidden_paths": []
+    },
+    "sibling_contract_snapshots": [
+      {
+        "parent_node_id": "NODE_ROOT",
+        "sibling_node_id": "NODE_69bc139ecd",
+        "sibling_status": "draft",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 8,
+        "captured_audit_seq": 21,
+        "captured_at": "2026-03-06T23:12:56.818377+00:00"
+      },
+      {
+        "parent_node_id": "NODE_ROOT",
+        "sibling_node_id": "NODE_cec3768133",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 8,
+        "captured_audit_seq": 21,
+        "captured_at": "2026-03-06T23:12:56.818555+00:00"
+      },
+      {
+        "parent_node_id": "NODE_ROOT",
+        "sibling_node_id": "NODE_8c6d79cf6d",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 8,
+        "captured_audit_seq": 21,
+        "captured_at": "2026-03-06T23:12:56.818570+00:00"
+      },
+      {
+        "parent_node_id": "NODE_69bc139ecd",
+        "sibling_node_id": "NODE_5fe03d3b48",
+        "sibling_status": "draft",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 8,
+        "captured_audit_seq": 21,
+        "captured_at": "2026-03-06T23:12:56.818581+00:00"
+      },
+      {
+        "parent_node_id": "NODE_69bc139ecd",
+        "sibling_node_id": "NODE_f871eefe44",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 8,
+        "captured_audit_seq": 21,
+        "captured_at": "2026-03-06T23:12:56.818590+00:00"
+      },
+      {
+        "parent_node_id": "NODE_69bc139ecd",
+        "sibling_node_id": "NODE_c48b6a9793",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 8,
+        "captured_audit_seq": 21,
+        "captured_at": "2026-03-06T23:12:56.818600+00:00"
+      },
+      {
+        "parent_node_id": "NODE_69bc139ecd",
+        "sibling_node_id": "NODE_2618de97d3",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 8,
+        "captured_audit_seq": 21,
+        "captured_at": "2026-03-06T23:12:56.819002+00:00"
+      },
+      {
+        "parent_node_id": "NODE_5fe03d3b48",
+        "sibling_node_id": "NODE_cfc4089c64",
+        "sibling_status": "draft",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 8,
+        "captured_audit_seq": 21,
+        "captured_at": "2026-03-06T23:12:56.819019+00:00"
+      },
+      {
+        "parent_node_id": "NODE_5fe03d3b48",
+        "sibling_node_id": "NODE_c7fd62e243",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 8,
+        "captured_audit_seq": 21,
+        "captured_at": "2026-03-06T23:12:56.819029+00:00"
+      },
+      {
+        "parent_node_id": "NODE_5fe03d3b48",
+        "sibling_node_id": "NODE_29f6b244dc",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 8,
+        "captured_audit_seq": 21,
+        "captured_at": "2026-03-06T23:12:56.819037+00:00"
+      },
+      {
+        "parent_node_id": "NODE_5fe03d3b48",
+        "sibling_node_id": "NODE_ffb6e4f5eb",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 8,
+        "captured_audit_seq": 21,
+        "captured_at": "2026-03-06T23:12:56.819045+00:00"
+      },
+      {
+        "parent_node_id": "NODE_cec3768133",
+        "sibling_node_id": "NODE_6328d2f062",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 8,
+        "captured_audit_seq": 21,
+        "captured_at": "2026-03-06T23:12:56.819056+00:00"
+      },
+      {
+        "parent_node_id": "NODE_cec3768133",
+        "sibling_node_id": "NODE_5c23021ca8",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 8,
+        "captured_audit_seq": 21,
+        "captured_at": "2026-03-06T23:12:56.819065+00:00"
+      },
+      {
+        "parent_node_id": "NODE_cec3768133",
+        "sibling_node_id": "NODE_b7f3cfb456",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 8,
+        "captured_audit_seq": 21,
+        "captured_at": "2026-03-06T23:12:56.819073+00:00"
+      },
+      {
+        "parent_node_id": "NODE_cec3768133",
+        "sibling_node_id": "NODE_a74c6f40c7",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 8,
+        "captured_audit_seq": 21,
+        "captured_at": "2026-03-06T23:12:56.819080+00:00"
+      },
+      {
+        "parent_node_id": "NODE_8c6d79cf6d",
+        "sibling_node_id": "NODE_23dc836ec1",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 8,
+        "captured_audit_seq": 21,
+        "captured_at": "2026-03-06T23:12:56.819090+00:00"
+      },
+      {
+        "parent_node_id": "NODE_8c6d79cf6d",
+        "sibling_node_id": "NODE_497381e413",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 8,
+        "captured_audit_seq": 21,
+        "captured_at": "2026-03-06T23:12:56.819097+00:00"
+      },
+      {
+        "parent_node_id": "NODE_8c6d79cf6d",
+        "sibling_node_id": "NODE_e6f226e0c5",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 8,
+        "captured_audit_seq": 21,
+        "captured_at": "2026-03-06T23:12:56.819105+00:00"
+      },
+      {
+        "parent_node_id": "NODE_8c6d79cf6d",
+        "sibling_node_id": "NODE_939a2646fd",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 8,
+        "captured_audit_seq": 21,
+        "captured_at": "2026-03-06T23:12:56.819113+00:00"
+      }
+    ],
+    "pending_plan_reconfirmations": [],
+    "deferred_replan_nodes": []
+  },
+  "tree_state": {
+    "node_registry": [
+      {
+        "id": "NODE_ROOT",
+        "type": "task",
+        "status": "draft",
+        "parent_id": null,
+        "children_ids": [
+          "NODE_69bc139ecd",
+          "NODE_cec3768133",
+          "NODE_8c6d79cf6d"
+        ],
+        "transition_type": "DEEPEN",
+        "planning_mode": "walking_skeleton",
+        "depth": 0,
+        "prompt": "chess game",
+        "goal_parse": {
+          "what": "chess game",
+          "why": ""
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 2,
+        "split_metadata": {
+          "mode": "walking_skeleton",
+          "split_source": "real",
+          "split_result": {
+            "simplified_scope": "Deliver a playable chess product in three vertical slices: local rules-complete play, computer opponent play, and durable session/replay UX.",
+            "epics": [
+              {
+                "epic_id": "WS-01",
+                "title": "Rules-Complete Local Chess",
+                "prompt": "Implement a full local two-player chess experience with correct rules and clear game outcomes."
+              },
+              {
+                "epic_id": "WS-02",
+                "title": "Computer Opponent Mode",
+                "prompt": "Add a single-player mode where a user can complete full matches against a legal-move AI."
+              },
+              {
+                "epic_id": "WS-03",
+                "title": "Session Persistence and Replay",
+                "prompt": "Make games replayable and resumable so users retain value across sessions."
+              }
+            ],
+            "phases_per_epic": {
+              "WS-01": {
+                "A": {
+                  "prompt": "Foundation: set up app shell, board state model, and initial position rendering.",
+                  "definition_of_done": "A new game loads with an 8x8 board, all pieces in standard starting squares, and tracked side-to-move state."
+                },
+                "B": {
+                  "prompt": "Build: implement legal move generation and move execution for every piece type.",
+                  "definition_of_done": "Only legal moves can be played, captures work correctly, and turn order is enforced for both players."
+                },
+                "C": {
+                  "prompt": "Integration: enforce full game rules and end conditions (check, checkmate, stalemate, promotion, castling, en passant, draw conditions).",
+                  "definition_of_done": "Complete games can be played to a valid result with rule-compliant state transitions and correct winner/draw reporting."
+                },
+                "D": {
+                  "prompt": "Refinement: improve core play clarity and robustness with move highlighting, illegal-move feedback, and rule-focused tests.",
+                  "definition_of_done": "Players can understand valid actions quickly, errors are explained, and automated tests cover critical rule paths."
+                }
+              },
+              "WS-02": {
+                "A": {
+                  "prompt": "Foundation: define opponent interface, AI turn contract, and difficulty configuration.",
+                  "definition_of_done": "The game loop supports pluggable opponent strategies and selectable difficulty settings without changing core rules code."
+                },
+                "B": {
+                  "prompt": "Build: implement baseline chess AI (e.g., depth-limited minimax with heuristic evaluation).",
+                  "definition_of_done": "AI consistently returns legal moves within a bounded response time on supported devices."
+                },
+                "C": {
+                  "prompt": "Integration: wire AI turns into live gameplay with side selection and seamless handoff between human and AI turns.",
+                  "definition_of_done": "A user can start and finish a full human-vs-AI game with no dead turns, illegal AI moves, or loop breaks."
+                },
+                "D": {
+                  "prompt": "Refinement: tune strength tiers and resilience (timeouts/fallback move selection).",
+                  "definition_of_done": "At least three difficulty levels show noticeable strength differences and remain stable under normal gameplay."
+                }
+              },
+              "WS-03": {
+                "A": {
+                  "prompt": "Foundation: define persisted game/session schema for board state, metadata, and move history.",
+                  "definition_of_done": "A versioned, validated persistence format exists and can store/load a complete in-progress or completed game snapshot."
+                },
+                "B": {
+                  "prompt": "Build: implement move history timeline plus import/export format for finished games.",
+                  "definition_of_done": "Users can review moves in order and export/import game records without data loss."
+                },
+                "C": {
+                  "prompt": "Integration: connect save/resume flows across local and AI modes.",
+                  "definition_of_done": "Users can close and reopen the app and continue the exact prior game state in supported modes."
+                },
+                "D": {
+                  "prompt": "Refinement: add regression tests for replay/load integrity and user-facing recovery for corrupted saves.",
+                  "definition_of_done": "Automated tests verify deterministic replay/load behavior, and corrupted data paths fail safely with clear recovery options."
+                }
+              }
+            },
+            "what_this_proves": "The walking skeleton proves the chess product can deliver real user value incrementally: complete rules play first, then solo replayability against AI, then durable sessions that preserve progress.",
+            "explicitly_not_in_skeleton": [
+              "Online multiplayer matchmaking and real-time networking",
+              "Advanced engine features (opening books, endgame tablebases, grandmaster-level tuning)",
+              "User accounts, cloud sync, and social features",
+              "Monetization systems, cosmetics, and storefronts",
+              "Native mobile app packaging and platform-specific optimizations"
+            ]
+          },
+          "split_warnings": [],
+          "drift_diagnostics": {
+            "total_attempts": 1,
+            "drift_retry_count": 0,
+            "last_failed_criteria": [],
+            "last_drift_reasons": [],
+            "parent_chain_depth": 0,
+            "parent_chain_truncated": false,
+            "failure_stage": null,
+            "thread_id": "019cc56a-266f-7033-9fbd-b5fd579f653c",
+            "elapsed_ms": 58415.33980000531
+          },
+          "created_node_ids": [
+            "NODE_69bc139ecd",
+            "NODE_5fe03d3b48",
+            "NODE_f871eefe44",
+            "NODE_c48b6a9793",
+            "NODE_2618de97d3",
+            "NODE_cec3768133",
+            "NODE_6328d2f062",
+            "NODE_5c23021ca8",
+            "NODE_b7f3cfb456",
+            "NODE_a74c6f40c7",
+            "NODE_8c6d79cf6d",
+            "NODE_23dc836ec1",
+            "NODE_497381e413",
+            "NODE_e6f226e0c5",
+            "NODE_939a2646fd"
+          ],
+          "superseded_node_ids": []
+        },
+        "hierarchical_number": "",
+        "short_title": "Root"
+      },
+      {
+        "id": "NODE_69bc139ecd",
+        "type": "epic",
+        "status": "draft",
+        "parent_id": "NODE_ROOT",
+        "children_ids": [
+          "NODE_5fe03d3b48",
+          "NODE_f871eefe44",
+          "NODE_c48b6a9793",
+          "NODE_2618de97d3"
+        ],
+        "transition_type": "NEW_SCOPE",
+        "planning_mode": null,
+        "depth": 1,
+        "prompt": "Implement a full local two-player chess experience with correct rules and clear game outcomes.",
+        "goal_parse": {
+          "what": "Implement a full local two-player chess experience with correct rules and clear game outcomes.",
+          "why": "Walking Skeleton epic Rules-Complete Local Chess"
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-01",
+            "phase": null
+          }
+        },
+        "hierarchical_number": "1",
+        "short_title": "Implement a full local"
+      },
+      {
+        "id": "NODE_5fe03d3b48",
+        "type": "phase",
+        "status": "draft",
+        "parent_id": "NODE_69bc139ecd",
+        "children_ids": [
+          "NODE_cfc4089c64",
+          "NODE_c7fd62e243",
+          "NODE_29f6b244dc",
+          "NODE_ffb6e4f5eb"
+        ],
+        "transition_type": "DEEPEN",
+        "planning_mode": "slice",
+        "depth": 2,
+        "prompt": "Foundation: set up app shell, board state model, and initial position rendering.",
+        "goal_parse": {
+          "what": "Foundation: set up app shell, board state model, and initial position rendering.",
+          "why": "Walking Skeleton phase A",
+          "acceptance_criteria": [
+            "A new game loads with an 8x8 board, all pieces in standard starting squares, and tracked side-to-move state."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 2,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-01",
+            "phase": "A"
+          },
+          "mode": "slice",
+          "split_source": "real",
+          "split_result": {
+            "subtasks": [
+              {
+                "order": 1,
+                "prompt": "Create the base app shell for the local two-player chess screen: mount the main page/view, add a dedicated board region plus lightweight status/captured-moves placeholders, and make the layout responsive enough to hold an 8x8 board without gameplay logic. Include a simple render test or smoke check that the shell loads.",
+                "risk_reason": "Low risk and lowest dependency; it establishes the UI frame without committing to chess rules or data shape.",
+                "what_unblocks": "Provides a stable container and component structure for board state and rendering work."
+              },
+              {
+                "order": 2,
+                "prompt": "Define the board state model and supporting chess types: piece color, piece kind, square coordinate representation, board collection shape, and a pure function that returns the standard initial chess position. Add unit tests that verify piece counts and key starting squares for both sides.",
+                "risk_reason": "Medium risk because any mistake in the data model will cascade into rendering and later move validation.",
+                "what_unblocks": "Creates the canonical source of truth that all rendering and future rule logic can depend on."
+              },
+              {
+                "order": 3,
+                "prompt": "Implement presentational board primitives that can render any supplied board state: generate the 8x8 square grid, alternating square colors, rank/file labels if desired by the existing design, and piece-to-visual mapping using text glyphs or existing assets. Add a focused test that a supplied state produces 64 squares and renders pieces at requested coordinates.",
+                "risk_reason": "Medium risk because coordinate orientation and square indexing are easy to get wrong and will visibly break the board.",
+                "what_unblocks": "Makes it possible to display arbitrary positions once state is wired into the app."
+              },
+              {
+                "order": 4,
+                "prompt": "Wire the app shell to the initial board state model and render the standard starting position on first load, with one clear ownership point for board state at the top level. Verify the page shows all 32 pieces in correct opening arrangement and no interaction is required yet.",
+                "risk_reason": "Highest risk in this slice because it is the integration point where layout, model, and rendering assumptions must all align.",
+                "what_unblocks": "Delivers the full foundation needed before adding move selection, turn flow, rule enforcement, and game outcome handling."
+              }
+            ],
+            "what_this_slice_enables": "A working chess app foundation with a mounted screen, canonical board state, and correct initial position rendering that later gameplay features can build on safely."
+          },
+          "split_warnings": [],
+          "drift_diagnostics": {
+            "total_attempts": 1,
+            "drift_retry_count": 0,
+            "last_failed_criteria": [],
+            "last_drift_reasons": [],
+            "parent_chain_depth": 1,
+            "parent_chain_truncated": false,
+            "failure_stage": null,
+            "thread_id": "019cc56c-50e6-7582-8049-171fe405ed9e",
+            "elapsed_ms": 24746.345200022915
+          },
+          "created_node_ids": [
+            "NODE_cfc4089c64",
+            "NODE_c7fd62e243",
+            "NODE_29f6b244dc",
+            "NODE_ffb6e4f5eb"
+          ],
+          "superseded_node_ids": []
+        },
+        "hierarchical_number": "1.A",
+        "short_title": "Fake/Walk"
+      },
+      {
+        "id": "NODE_f871eefe44",
+        "type": "phase",
+        "status": "locked",
+        "parent_id": "NODE_69bc139ecd",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Build: implement legal move generation and move execution for every piece type.",
+        "goal_parse": {
+          "what": "Build: implement legal move generation and move execution for every piece type.",
+          "why": "Walking Skeleton phase B",
+          "acceptance_criteria": [
+            "Only legal moves can be played, captures work correctly, and turn order is enforced for both players."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-01",
+            "phase": "B"
+          }
+        },
+        "hierarchical_number": "1.B",
+        "short_title": "Real/Connect"
+      },
+      {
+        "id": "NODE_c48b6a9793",
+        "type": "phase",
+        "status": "locked",
+        "parent_id": "NODE_69bc139ecd",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Integration: enforce full game rules and end conditions (check, checkmate, stalemate, promotion, castling, en passant, draw conditions).",
+        "goal_parse": {
+          "what": "Integration: enforce full game rules and end conditions (check, checkmate, stalemate, promotion, castling, en passant, draw conditions).",
+          "why": "Walking Skeleton phase C",
+          "acceptance_criteria": [
+            "Complete games can be played to a valid result with rule-compliant state transitions and correct winner/draw reporting."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-01",
+            "phase": "C"
+          }
+        },
+        "hierarchical_number": "1.C",
+        "short_title": "Harden"
+      },
+      {
+        "id": "NODE_2618de97d3",
+        "type": "phase",
+        "status": "locked",
+        "parent_id": "NODE_69bc139ecd",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Refinement: improve core play clarity and robustness with move highlighting, illegal-move feedback, and rule-focused tests.",
+        "goal_parse": {
+          "what": "Refinement: improve core play clarity and robustness with move highlighting, illegal-move feedback, and rule-focused tests.",
+          "why": "Walking Skeleton phase D",
+          "acceptance_criteria": [
+            "Players can understand valid actions quickly, errors are explained, and automated tests cover critical rule paths."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-01",
+            "phase": "D"
+          }
+        },
+        "hierarchical_number": "1.D",
+        "short_title": "Refinement"
+      },
+      {
+        "id": "NODE_cec3768133",
+        "type": "epic",
+        "status": "locked",
+        "parent_id": "NODE_ROOT",
+        "children_ids": [
+          "NODE_6328d2f062",
+          "NODE_5c23021ca8",
+          "NODE_b7f3cfb456",
+          "NODE_a74c6f40c7"
+        ],
+        "transition_type": "NEW_SCOPE",
+        "planning_mode": null,
+        "depth": 1,
+        "prompt": "Add a single-player mode where a user can complete full matches against a legal-move AI.",
+        "goal_parse": {
+          "what": "Add a single-player mode where a user can complete full matches against a legal-move AI.",
+          "why": "Walking Skeleton epic Computer Opponent Mode"
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-02",
+            "phase": null
+          }
+        },
+        "hierarchical_number": "2",
+        "short_title": "Add a single-player mode"
+      },
+      {
+        "id": "NODE_6328d2f062",
+        "type": "phase",
+        "status": "locked",
+        "parent_id": "NODE_cec3768133",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Foundation: define opponent interface, AI turn contract, and difficulty configuration.",
+        "goal_parse": {
+          "what": "Foundation: define opponent interface, AI turn contract, and difficulty configuration.",
+          "why": "Walking Skeleton phase A",
+          "acceptance_criteria": [
+            "The game loop supports pluggable opponent strategies and selectable difficulty settings without changing core rules code."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-02",
+            "phase": "A"
+          }
+        },
+        "hierarchical_number": "2.A",
+        "short_title": "Fake/Walk"
+      },
+      {
+        "id": "NODE_5c23021ca8",
+        "type": "phase",
+        "status": "locked",
+        "parent_id": "NODE_cec3768133",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Build: implement baseline chess AI (e.g., depth-limited minimax with heuristic evaluation).",
+        "goal_parse": {
+          "what": "Build: implement baseline chess AI (e.g., depth-limited minimax with heuristic evaluation).",
+          "why": "Walking Skeleton phase B",
+          "acceptance_criteria": [
+            "AI consistently returns legal moves within a bounded response time on supported devices."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-02",
+            "phase": "B"
+          }
+        },
+        "hierarchical_number": "2.B",
+        "short_title": "Real/Connect"
+      },
+      {
+        "id": "NODE_b7f3cfb456",
+        "type": "phase",
+        "status": "locked",
+        "parent_id": "NODE_cec3768133",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Integration: wire AI turns into live gameplay with side selection and seamless handoff between human and AI turns.",
+        "goal_parse": {
+          "what": "Integration: wire AI turns into live gameplay with side selection and seamless handoff between human and AI turns.",
+          "why": "Walking Skeleton phase C",
+          "acceptance_criteria": [
+            "A user can start and finish a full human-vs-AI game with no dead turns, illegal AI moves, or loop breaks."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-02",
+            "phase": "C"
+          }
+        },
+        "hierarchical_number": "2.C",
+        "short_title": "Harden"
+      },
+      {
+        "id": "NODE_a74c6f40c7",
+        "type": "phase",
+        "status": "locked",
+        "parent_id": "NODE_cec3768133",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Refinement: tune strength tiers and resilience (timeouts/fallback move selection).",
+        "goal_parse": {
+          "what": "Refinement: tune strength tiers and resilience (timeouts/fallback move selection).",
+          "why": "Walking Skeleton phase D",
+          "acceptance_criteria": [
+            "At least three difficulty levels show noticeable strength differences and remain stable under normal gameplay."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-02",
+            "phase": "D"
+          }
+        },
+        "hierarchical_number": "2.D",
+        "short_title": "Refinement"
+      },
+      {
+        "id": "NODE_8c6d79cf6d",
+        "type": "epic",
+        "status": "locked",
+        "parent_id": "NODE_ROOT",
+        "children_ids": [
+          "NODE_23dc836ec1",
+          "NODE_497381e413",
+          "NODE_e6f226e0c5",
+          "NODE_939a2646fd"
+        ],
+        "transition_type": "NEW_SCOPE",
+        "planning_mode": null,
+        "depth": 1,
+        "prompt": "Make games replayable and resumable so users retain value across sessions.",
+        "goal_parse": {
+          "what": "Make games replayable and resumable so users retain value across sessions.",
+          "why": "Walking Skeleton epic Session Persistence and Replay"
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-03",
+            "phase": null
+          }
+        },
+        "hierarchical_number": "3",
+        "short_title": "Make games replayable and"
+      },
+      {
+        "id": "NODE_23dc836ec1",
+        "type": "phase",
+        "status": "locked",
+        "parent_id": "NODE_8c6d79cf6d",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Foundation: define persisted game/session schema for board state, metadata, and move history.",
+        "goal_parse": {
+          "what": "Foundation: define persisted game/session schema for board state, metadata, and move history.",
+          "why": "Walking Skeleton phase A",
+          "acceptance_criteria": [
+            "A versioned, validated persistence format exists and can store/load a complete in-progress or completed game snapshot."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-03",
+            "phase": "A"
+          }
+        },
+        "hierarchical_number": "3.A",
+        "short_title": "Fake/Walk"
+      },
+      {
+        "id": "NODE_497381e413",
+        "type": "phase",
+        "status": "locked",
+        "parent_id": "NODE_8c6d79cf6d",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Build: implement move history timeline plus import/export format for finished games.",
+        "goal_parse": {
+          "what": "Build: implement move history timeline plus import/export format for finished games.",
+          "why": "Walking Skeleton phase B",
+          "acceptance_criteria": [
+            "Users can review moves in order and export/import game records without data loss."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-03",
+            "phase": "B"
+          }
+        },
+        "hierarchical_number": "3.B",
+        "short_title": "Real/Connect"
+      },
+      {
+        "id": "NODE_e6f226e0c5",
+        "type": "phase",
+        "status": "locked",
+        "parent_id": "NODE_8c6d79cf6d",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Integration: connect save/resume flows across local and AI modes.",
+        "goal_parse": {
+          "what": "Integration: connect save/resume flows across local and AI modes.",
+          "why": "Walking Skeleton phase C",
+          "acceptance_criteria": [
+            "Users can close and reopen the app and continue the exact prior game state in supported modes."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-03",
+            "phase": "C"
+          }
+        },
+        "hierarchical_number": "3.C",
+        "short_title": "Harden"
+      },
+      {
+        "id": "NODE_939a2646fd",
+        "type": "phase",
+        "status": "locked",
+        "parent_id": "NODE_8c6d79cf6d",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Refinement: add regression tests for replay/load integrity and user-facing recovery for corrupted saves.",
+        "goal_parse": {
+          "what": "Refinement: add regression tests for replay/load integrity and user-facing recovery for corrupted saves.",
+          "why": "Walking Skeleton phase D",
+          "acceptance_criteria": [
+            "Automated tests verify deterministic replay/load behavior, and corrupted data paths fail safely with clear recovery options."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-03",
+            "phase": "D"
+          }
+        },
+        "hierarchical_number": "3.D",
+        "short_title": "Refinement"
+      },
+      {
+        "id": "NODE_cfc4089c64",
+        "type": "task",
+        "status": "draft",
+        "parent_id": "NODE_5fe03d3b48",
+        "children_ids": [],
+        "transition_type": "NEW_SCOPE",
+        "planning_mode": null,
+        "depth": 3,
+        "prompt": "Create the base app shell for the local two-player chess screen: mount the main page/view, add a dedicated board region plus lightweight status/captured-moves placeholders, and make the layout responsive enough to hold an 8x8 board without gameplay logic. Include a simple render test or smoke check that the shell loads.",
+        "goal_parse": {
+          "what": "Create the base app shell for the local two-player chess screen: mount the main page/view, add a dedicated board region plus lightweight status/captured-moves placeholders, and make the layout responsive enough to hold an 8x8 board without gameplay logic. Include a simple render test or smoke check that the shell loads.",
+          "why": "Low risk and lowest dependency; it establishes the UI frame without committing to chess rules or data shape.",
+          "constraints": [
+            "Provides a stable container and component structure for board state and rendering work."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": null,
+        "hierarchical_number": "1.A.1",
+        "short_title": "Chess App Shell"
+      },
+      {
+        "id": "NODE_c7fd62e243",
+        "type": "task",
+        "status": "locked",
+        "parent_id": "NODE_5fe03d3b48",
+        "children_ids": [],
+        "transition_type": "NEW_SCOPE",
+        "planning_mode": null,
+        "depth": 3,
+        "prompt": "Define the board state model and supporting chess types: piece color, piece kind, square coordinate representation, board collection shape, and a pure function that returns the standard initial chess position. Add unit tests that verify piece counts and key starting squares for both sides.",
+        "goal_parse": {
+          "what": "Define the board state model and supporting chess types: piece color, piece kind, square coordinate representation, board collection shape, and a pure function that returns the standard initial chess position. Add unit tests that verify piece counts and key starting squares for both sides.",
+          "why": "Medium risk because any mistake in the data model will cascade into rendering and later move validation.",
+          "constraints": [
+            "Creates the canonical source of truth that all rendering and future rule logic can depend on."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": null,
+        "hierarchical_number": "1.A.2",
+        "short_title": "Board State Model"
+      },
+      {
+        "id": "NODE_29f6b244dc",
+        "type": "task",
+        "status": "locked",
+        "parent_id": "NODE_5fe03d3b48",
+        "children_ids": [],
+        "transition_type": "NEW_SCOPE",
+        "planning_mode": null,
+        "depth": 3,
+        "prompt": "Implement presentational board primitives that can render any supplied board state: generate the 8x8 square grid, alternating square colors, rank/file labels if desired by the existing design, and piece-to-visual mapping using text glyphs or existing assets. Add a focused test that a supplied state produces 64 squares and renders pieces at requested coordinates.",
+        "goal_parse": {
+          "what": "Implement presentational board primitives that can render any supplied board state: generate the 8x8 square grid, alternating square colors, rank/file labels if desired by the existing design, and piece-to-visual mapping using text glyphs or existing assets. Add a focused test that a supplied state produces 64 squares and renders pieces at requested coordinates.",
+          "why": "Medium risk because coordinate orientation and square indexing are easy to get wrong and will visibly break the board.",
+          "constraints": [
+            "Makes it possible to display arbitrary positions once state is wired into the app."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": null,
+        "hierarchical_number": "1.A.3",
+        "short_title": "Board View Primitives"
+      },
+      {
+        "id": "NODE_ffb6e4f5eb",
+        "type": "task",
+        "status": "locked",
+        "parent_id": "NODE_5fe03d3b48",
+        "children_ids": [],
+        "transition_type": "NEW_SCOPE",
+        "planning_mode": null,
+        "depth": 3,
+        "prompt": "Wire the app shell to the initial board state model and render the standard starting position on first load, with one clear ownership point for board state at the top level. Verify the page shows all 32 pieces in correct opening arrangement and no interaction is required yet.",
+        "goal_parse": {
+          "what": "Wire the app shell to the initial board state model and render the standard starting position on first load, with one clear ownership point for board state at the top level. Verify the page shows all 32 pieces in correct opening arrangement and no interaction is required yet.",
+          "why": "Highest risk in this slice because it is the integration point where layout, model, and rendering assumptions must all align.",
+          "constraints": [
+            "Delivers the full foundation needed before adding move selection, turn flow, rule enforcement, and game outcome handling."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": null,
+        "hierarchical_number": "1.A.4",
+        "short_title": "Initial Position Wiring"
+      }
+    ],
+    "current_node_id": "NODE_5fe03d3b48",
+    "current_gate_id": null
+  },
+  "gate_runs": [],
+  "updated_at": "2026-03-06T23:12:56.840896+00:00"
+}

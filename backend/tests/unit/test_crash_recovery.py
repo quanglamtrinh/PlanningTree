@@ -18,6 +18,7 @@ class CrashRecoveryTests(unittest.TestCase):
                 original_intent="x",
                 why="y",
             )
+            project_root = storage.project_root(project_id)
             snapshot = storage.load_snapshot(project_id)
             updated = dict(snapshot)
             committed_snapshot, committed_events = storage.commit_snapshot_with_events(
@@ -28,15 +29,7 @@ class CrashRecoveryTests(unittest.TestCase):
             )
             self.assertTrue(committed_events)
 
-            tx_path = (
-                Path(data_dir)
-                / "users"
-                / "local"
-                / "projects"
-                / project_id
-                / "tx"
-                / "pending_duplicate.json"
-            )
+            tx_path = project_root / "tx" / "pending_duplicate.json"
             tx_payload = {
                 "snapshot": committed_snapshot,
                 "audit_events": committed_events,
@@ -59,9 +52,8 @@ class CrashRecoveryTests(unittest.TestCase):
                 original_intent="x",
                 why="y",
             )
-            state_path = (
-                Path(data_dir) / "users" / "local" / "projects" / project_id / "state.json"
-            )
+            project_root = storage.project_root(project_id)
+            state_path = project_root / "state.json"
             state = json.loads(state_path.read_text(encoding="utf-8"))
             base_version = int(state["snapshot_version"])
             base_seq = int(state["last_audit_seq"])
@@ -71,15 +63,7 @@ class CrashRecoveryTests(unittest.TestCase):
             tx_snapshot["last_audit_seq"] = base_seq + 1
             tx_snapshot["updated_at"] = state["updated_at"]
 
-            tx_path = (
-                Path(data_dir)
-                / "users"
-                / "local"
-                / "projects"
-                / project_id
-                / "tx"
-                / "pending_recovery.json"
-            )
+            tx_path = project_root / "tx" / "pending_recovery.json"
             tx_payload = {
                 "snapshot": tx_snapshot,
                 "audit_events": [

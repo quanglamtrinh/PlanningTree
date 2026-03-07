@@ -255,6 +255,144 @@ class LangGraphRunner:
         self._checkpoint(project_id, "plan_gates:done", {"node_id": node_id})
         return RunnerResult(payload=result, events=events)
 
+    def _run_gate_with_retries_locked(
+        self,
+        *,
+        project_id: str,
+        node_id: str,
+        gate_id: str,
+        client_idempotency_key: str,
+        prior_events: list[dict[str, Any]] | None = None,
+        execution_thread_id: str | None = None,
+        execution_mode: str = "gate",
+    ) -> RunnerResult:
+        snapshot = self.orchestrator.get_snapshot(project_id)
+        self.storage.create_gate_checkpoint(
+            project_id,
+            gate_id,
+            int(snapshot.get("snapshot_version", 0)),
+        )
+
+        final_payload: dict[str, Any] | None = None
+        all_events: list[dict[str, Any]] = list(prior_events or [])
+        latest_execution_thread_id = execution_thread_id
+        for attempt in range(1, self.RETRY_ATTEMPTS + 1):
+            internal_key = f"{client_idempotency_key}::attempt_{attempt}"
+            result = self.orchestrator.run_gate(
+                project_id=project_id,
+                node_id=node_id,
+                gate_id=gate_id,
+                internal_idempotency_key=internal_key,
+                idempotency_key_client=client_idempotency_key,
+                attempt_no=attempt,
+                execution_thread_id=latest_execution_thread_id,
+                execution_mode=execution_mode,
+            )
+            run_events = result.get("events", [])
+            self.event_broker.publish(project_id, run_events)
+            all_events.extend(run_events)
+            final_payload = result
+
+            returned_execution_thread_id = result.get("execution_thread_id")
+            if isinstance(returned_execution_thread_id, str) and returned_execution_thread_id:
+                latest_execution_thread_id = returned_execution_thread_id
+
+            gate_status = str(result.get("gate_status", ""))
+            blocker_type = result.get("blocker_type")
+            if not self.orchestrator.should_retry(gate_status, blocker_type):
+                break
+
+            if attempt >= self.RETRY_ATTEMPTS:
+                break
+
+            retry_marker_events = self._publish_markers(
+                project_id,
+                [
+                    {
+                        "type": "RETRY_ATTEMPT",
+                        "node_id": node_id,
+                        "gate_id": gate_id,
+                        "payload": {
+                            "attempt": attempt,
+                            "next_attempt": attempt + 1,
+                            "backoff_seconds": self.RETRY_BACKOFF_SECONDS[attempt - 1],
+                            "reason": gate_status if blocker_type is None else blocker_type,
+                            "phase_marker": "retry_attempt",
+                        },
+                    }
+                ],
+            )
+            all_events.extend(retry_marker_events)
+            inc("gate_retry_total")
+            time.sleep(self.RETRY_BACKOFF_SECONDS[attempt - 1])
+
+        if final_payload is None:
+            raise RuntimeError("Gate run produced no result")
+        final_payload["execution_thread_id"] = latest_execution_thread_id
+        final_payload["events"] = all_events
+        return RunnerResult(payload=final_payload, events=all_events)
+
+    def _run_finish_task_with_retries_locked(
+        self,
+        *,
+        project_id: str,
+        node_id: str,
+        prior_events: list[dict[str, Any]] | None = None,
+        execution_thread_id: str | None = None,
+    ) -> RunnerResult:
+        final_payload: dict[str, Any] | None = None
+        all_events: list[dict[str, Any]] = list(prior_events or [])
+        latest_execution_thread_id = execution_thread_id
+        for attempt in range(1, self.RETRY_ATTEMPTS + 1):
+            result = self.orchestrator.run_finish_task(
+                project_id=project_id,
+                node_id=node_id,
+                attempt_no=attempt,
+                execution_thread_id=latest_execution_thread_id,
+            )
+            run_events = result.get("events", [])
+            self.event_broker.publish(project_id, run_events)
+            all_events.extend(run_events)
+            final_payload = result
+
+            returned_execution_thread_id = result.get("execution_thread_id")
+            if isinstance(returned_execution_thread_id, str) and returned_execution_thread_id:
+                latest_execution_thread_id = returned_execution_thread_id
+
+            gate_status = str(result.get("gate_status", ""))
+            blocker_type = result.get("blocker_type")
+            if not self.orchestrator.should_retry(gate_status, blocker_type):
+                break
+
+            if attempt >= self.RETRY_ATTEMPTS:
+                break
+
+            retry_marker_events = self._publish_markers(
+                project_id,
+                [
+                    {
+                        "type": "RETRY_ATTEMPT",
+                        "node_id": node_id,
+                        "payload": {
+                            "attempt": attempt,
+                            "next_attempt": attempt + 1,
+                            "backoff_seconds": self.RETRY_BACKOFF_SECONDS[attempt - 1],
+                            "reason": gate_status if blocker_type is None else blocker_type,
+                            "phase_marker": "retry_attempt",
+                        },
+                    }
+                ],
+            )
+            all_events.extend(retry_marker_events)
+            inc("gate_retry_total")
+            time.sleep(self.RETRY_BACKOFF_SECONDS[attempt - 1])
+
+        if final_payload is None:
+            raise RuntimeError("Finish task produced no result")
+        final_payload["execution_thread_id"] = latest_execution_thread_id
+        final_payload["events"] = all_events
+        return RunnerResult(payload=final_payload, events=all_events)
+
     def run_gate(
         self, project_id: str, node_id: str, gate_id: str, idempotency_key: str
     ) -> RunnerResult:
@@ -277,6 +415,7 @@ class LangGraphRunner:
                 "impacted_node_ids": list(existing_client_run.get("impacted_node_ids", [])),
                 "snapshot_version": snapshot.get("snapshot_version"),
                 "last_audit_seq": snapshot.get("last_audit_seq"),
+                "execution_thread_id": None,
                 "events": [],
             }
             return RunnerResult(payload=payload, events=[])
@@ -316,55 +455,14 @@ class LangGraphRunner:
 
         stop_event, heartbeat_thread = self._start_heartbeat(project_id, lock_owner_id)
         try:
-            final_payload: dict[str, Any] | None = None
-            all_events: list[dict[str, Any]] = list(marker_events)
-            for attempt in range(1, self.RETRY_ATTEMPTS + 1):
-                internal_key = f"{idempotency_key}::attempt_{attempt}"
-                result = self.orchestrator.run_gate(
-                    project_id=project_id,
-                    node_id=node_id,
-                    gate_id=gate_id,
-                    internal_idempotency_key=internal_key,
-                    idempotency_key_client=idempotency_key,
-                    attempt_no=attempt,
-                )
-                run_events = result.get("events", [])
-                self.event_broker.publish(project_id, run_events)
-                all_events.extend(run_events)
-                final_payload = result
-
-                gate_status = str(result.get("gate_status", ""))
-                blocker_type = result.get("blocker_type")
-                if not self.orchestrator.should_retry(gate_status, blocker_type):
-                    break
-
-                if attempt >= self.RETRY_ATTEMPTS:
-                    break
-
-                retry_marker_events = self._publish_markers(
-                    project_id,
-                    [
-                        {
-                            "type": "RETRY_ATTEMPT",
-                            "node_id": node_id,
-                            "gate_id": gate_id,
-                            "payload": {
-                                "attempt": attempt,
-                                "next_attempt": attempt + 1,
-                                "backoff_seconds": self.RETRY_BACKOFF_SECONDS[attempt - 1],
-                                "reason": gate_status if blocker_type is None else blocker_type,
-                                "phase_marker": "retry_attempt",
-                            },
-                        }
-                    ],
-                )
-                all_events.extend(retry_marker_events)
-                inc("gate_retry_total")
-                time.sleep(self.RETRY_BACKOFF_SECONDS[attempt - 1])
-
-            if final_payload is None:
-                raise RuntimeError("Gate run produced no result")
-            final_payload["events"] = all_events
+            result = self._run_gate_with_retries_locked(
+                project_id=project_id,
+                node_id=node_id,
+                gate_id=gate_id,
+                client_idempotency_key=idempotency_key,
+                prior_events=marker_events,
+            )
+            final_payload = result.payload
             self._checkpoint(
                 project_id,
                 "run_gate:done",
@@ -375,7 +473,168 @@ class LangGraphRunner:
                     "gate_status": final_payload.get("gate_status"),
                 },
             )
-            return RunnerResult(payload=final_payload, events=all_events)
+            return result
+        finally:
+            stop_event.set()
+            heartbeat_thread.join(timeout=2)
+            self.lock_manager.release(project_id, lock_owner_id)
+
+    def finish_node(
+        self,
+        project_id: str,
+        node_id: str,
+        prompt_override: str | None = None,
+    ) -> RunnerResult:
+        self._checkpoint(project_id, "finish_node:start", {"node_id": node_id})
+        lock_owner_id, reclaimed_info = self._acquire_mutation_lock(
+            project_id=project_id,
+            action="finish_node",
+            node_id=node_id,
+            retry_hint="wait_completion",
+        )
+
+        marker_events: list[dict[str, Any]] = []
+        if reclaimed_info:
+            marker_events = self._publish_markers(
+                project_id,
+                [
+                    {
+                        "type": "LOCK_RECLAIMED",
+                        "payload": {
+                            "previous_owner": reclaimed_info.get("previous_owner"),
+                            "previous_running_gate_id": reclaimed_info.get("previous_running_gate_id"),
+                            "stale_duration_seconds": reclaimed_info.get("stale_duration_seconds"),
+                            "phase_marker": "lock_reclaimed",
+                        },
+                    }
+                ],
+            )
+            inc("lock_reclaim_total")
+
+        stop_event, heartbeat_thread = self._start_heartbeat(project_id, lock_owner_id)
+        try:
+            all_events: list[dict[str, Any]] = list(marker_events)
+            start_snapshot = self.orchestrator.get_snapshot(project_id)
+            start_node = self.orchestrator._find_node(start_snapshot, node_id)
+            if start_node.get("is_superseded"):
+                raise ValueError(f"Node {node_id} is superseded")
+            node_status = str(start_node.get("status"))
+            if node_status not in {"draft", "planned", "needs_replan", "blocked"}:
+                raise ValueError(f"Node {node_id} cannot be finished in status {node_status}")
+
+            normalized_prompt_override: str | None = None
+            if isinstance(prompt_override, str):
+                normalized_prompt_override = prompt_override.strip()
+            current_prompt = str(
+                start_node.get("prompt")
+                or start_node.get("goal_parse", {}).get("what")
+                or ""
+            ).strip()
+            if normalized_prompt_override is not None and normalized_prompt_override != current_prompt:
+                prompt_result = self.orchestrator.update_node_prompt(
+                    project_id,
+                    node_id,
+                    normalized_prompt_override,
+                )
+                prompt_events = prompt_result.get("events", [])
+                self.event_broker.publish(project_id, prompt_events)
+                all_events.extend(prompt_events)
+
+            planned_now = False
+            planning_source = "direct_finish"
+            planning_warnings: list[str] = []
+            resolved_reconfirmation_ids: list[str] = []
+            gate_id = None
+            run_result = self._run_finish_task_with_retries_locked(
+                project_id=project_id,
+                node_id=node_id,
+                prior_events=all_events,
+            )
+            run_payload = run_result.payload
+            all_events = run_result.events
+
+            post_run_snapshot = self.orchestrator.get_snapshot(project_id)
+            post_run_node = self.orchestrator._find_node(post_run_snapshot, node_id)
+            gate_status = str(run_payload.get("gate_status", ""))
+
+            closed = False
+            next_node_id: str | None = None
+            version_id: str | None = None
+            node_summary: dict[str, Any] | None = None
+            final_snapshot = post_run_snapshot
+            if gate_status == "PASS" and post_run_node.get("status") == "running":
+                if self.orchestrator._active_child_nodes(post_run_snapshot, node_id):
+                    final_snapshot = self.orchestrator._restore_running_node_status(
+                        project_id,
+                        node_id,
+                        restore_status=node_status,
+                    )
+                    message = (
+                        "Execution completed, but the node was not auto-closed because it still has active children."
+                    )
+                    messages_for_user = run_payload.setdefault("messages_for_user", [])
+                    if message not in messages_for_user:
+                        messages_for_user.append(message)
+                else:
+                    close_result = self.orchestrator._close_node_internal(
+                        project_id,
+                        node_id,
+                        allow_running=True,
+                        advance_current_to_next=True,
+                    )
+                    close_events = close_result.get("events", [])
+                    self.event_broker.publish(project_id, close_events)
+                    all_events.extend(close_events)
+                    final_snapshot = close_result.get("snapshot", post_run_snapshot)
+                    closed = True
+                    next_node_id = close_result.get("next_node_id")
+                    version_id = close_result.get("version_id")
+                    node_summary = close_result.get("node_summary")
+            elif gate_status != "PASS" and post_run_node.get("status") == "running":
+                final_snapshot = self.orchestrator._reset_running_node_after_finish_failure(
+                    project_id,
+                    node_id,
+                    restore_status=node_status,
+                )
+
+            final_node = self.orchestrator._find_node(final_snapshot, node_id)
+            payload = {
+                "node_id": node_id,
+                "planned_now": planned_now,
+                "planning_source": planning_source,
+                "planning_warnings": planning_warnings,
+                "resolved_reconfirmation_ids": resolved_reconfirmation_ids,
+                "gate_id": gate_id,
+                "run_id": run_payload.get("run_id"),
+                "gate_status": run_payload.get("gate_status"),
+                "blocker_type": run_payload.get("blocker_type"),
+                "retryable": run_payload.get("retryable"),
+                "requires_replan": run_payload.get("requires_replan"),
+                "impacted_node_ids": list(run_payload.get("impacted_node_ids", [])),
+                "execution_thread_id": run_payload.get("execution_thread_id"),
+                "closed": closed,
+                "final_node_status": final_node.get("status"),
+                "next_node_id": next_node_id,
+                "node_summary": node_summary,
+                "version_id": version_id,
+                "snapshot_version": final_snapshot.get("snapshot_version"),
+                "last_audit_seq": final_snapshot.get("last_audit_seq"),
+                "messages_for_user": list(run_payload.get("messages_for_user", [])),
+                "events": all_events,
+            }
+            self._checkpoint(
+                project_id,
+                "finish_node:done",
+                {
+                    "node_id": node_id,
+                    "gate_id": gate_id,
+                    "run_id": payload.get("run_id"),
+                    "gate_status": payload.get("gate_status"),
+                    "closed": closed,
+                    "next_node_id": next_node_id,
+                },
+            )
+            return RunnerResult(payload=payload, events=all_events)
         finally:
             stop_event.set()
             heartbeat_thread.join(timeout=2)

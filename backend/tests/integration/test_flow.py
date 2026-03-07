@@ -9,7 +9,25 @@ from backend.langgraph_runner import EventBroker, LangGraphRunner
 from backend.lock_manager import LockManager
 from backend.orchestrator import Orchestrator
 from backend.storage import Storage
-from backend.worker_adapter import WorkerAdapter
+
+
+class PassWorker:
+    def run(self, task_context: dict) -> dict:
+        return {
+            "status": "PASS",
+            "messages_for_user": [],
+            "artifacts": [
+                {"type": "summary", "ref": "stub://pass", "version": "v1", "quality": "stub"}
+            ],
+            "context_delta": {
+                "decisions": [],
+                "adrs": [],
+                "open_questions": [],
+                "facts": [],
+                "assumptions": [],
+            },
+            "metrics": {"latency_ms": 1},
+        }
 
 
 class EndToEndFlowTests(unittest.TestCase):
@@ -17,9 +35,8 @@ class EndToEndFlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as data_dir, tempfile.TemporaryDirectory() as ws_dir:
             storage = Storage(data_root=data_dir)
             lock_manager = LockManager(storage.project_root)
-            worker = WorkerAdapter(mode="deterministic_stub")
             interpreter = Interpreter(mode="stub")
-            orchestrator = Orchestrator(storage, worker, interpreter)
+            orchestrator = Orchestrator(storage, PassWorker(), interpreter)
             runner = LangGraphRunner(orchestrator, storage, EventBroker(), lock_manager)
 
             project_id = runner.create_project(
@@ -60,11 +77,7 @@ class EndToEndFlowTests(unittest.TestCase):
             self.assertTrue(dedup_result["deduplicated"])
 
             checkpoint = (
-                Path(data_dir)
-                / "users"
-                / "local"
-                / "projects"
-                / project_id
+                storage.project_root(project_id)
                 / "checkpoints"
                 / "state"
             )

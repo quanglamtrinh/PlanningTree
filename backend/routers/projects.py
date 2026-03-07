@@ -171,6 +171,29 @@ def run_gate(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/projects/{project_id}/nodes/{node_id}/finish")
+def finish_node(
+    project_id: str,
+    node_id: str,
+    request: Request,
+    payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    prompt_override = None if payload is None else payload.get("prompt_override")
+    if prompt_override is not None and not isinstance(prompt_override, str):
+        raise HTTPException(status_code=400, detail="prompt_override must be a string")
+    try:
+        result = _runner(request).finish_node(project_id, node_id, prompt_override)
+        return result.payload
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=_conflict_detail(exc)) from exc
+    except EnvelopeValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/projects/{project_id}/nodes/{node_id}/close")
 def close_node(project_id: str, node_id: str, request: Request) -> dict[str, Any]:
     try:

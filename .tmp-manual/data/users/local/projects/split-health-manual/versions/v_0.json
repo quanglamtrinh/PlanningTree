@@ -1,0 +1,70 @@
+{
+  "schema_version": "1",
+  "snapshot_version": 1,
+  "last_audit_seq": 0,
+  "project": {
+    "id": "proj_6ce50655a8",
+    "name": "Split Health Manual",
+    "workspace_root": "C:\\Users\\Thong\\PlanningTree\\PlanningTreeCodex\\.tmp-manual\\ws\\split-health-manual",
+    "workspace_base_root": "C:\\Users\\Thong\\PlanningTree\\PlanningTreeCodex\\.tmp-manual\\ws",
+    "created_at": "2026-03-06T22:55:26.645893+00:00",
+    "why": ""
+  },
+  "persistent_layer": {
+    "original_intent": "Build checkout system",
+    "root_prompt": "Build checkout system",
+    "root_context": {
+      "why": "manual verification"
+    },
+    "master_contract": null,
+    "decisions": [],
+    "adrs": [],
+    "open_questions": [],
+    "node_summaries": []
+  },
+  "working_layer": {
+    "recent_facts": [],
+    "active_assumptions": [],
+    "current_scope_fence": {
+      "allowed_paths": [
+        "C:\\Users\\Thong\\PlanningTree\\PlanningTreeCodex\\.tmp-manual\\ws\\split-health-manual"
+      ],
+      "forbidden_paths": []
+    },
+    "sibling_contract_snapshots": [],
+    "pending_plan_reconfirmations": [],
+    "deferred_replan_nodes": []
+  },
+  "tree_state": {
+    "node_registry": [
+      {
+        "id": "NODE_ROOT",
+        "type": "task",
+        "status": "draft",
+        "parent_id": null,
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 0,
+        "prompt": "Build checkout system",
+        "goal_parse": {
+          "what": "Build checkout system",
+          "why": ""
+        },
+        "references": [],
+        "gate_plan": [],
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": null,
+        "hierarchical_number": "",
+        "short_title": "Root",
+        "node_summary_ref": null
+      }
+    ],
+    "current_node_id": "NODE_ROOT",
+    "current_gate_id": null
+  },
+  "gate_runs": [],
+  "updated_at": "2026-03-06T22:55:26.645919+00:00"
+}

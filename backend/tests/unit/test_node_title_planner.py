@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock
 
+from backend.codex_app_client import CodexTransportError
 from backend.node_title_planner import NodeTitlePlanner
 
 
 class NodeTitlePlannerTests(unittest.TestCase):
-    def test_deterministic_fallback_phase_labels(self) -> None:
-        planner = NodeTitlePlanner(source="deterministic")
+    def test_phase_label_fallbacks(self) -> None:
+        planner = NodeTitlePlanner()
         titles = planner.generate_titles(
             [
                 {"node_key": "n1", "node_prompt": "anything", "node_type": "phase", "phase_key": "A"},
@@ -28,30 +28,30 @@ class NodeTitlePlannerTests(unittest.TestCase):
         self.assertEqual(titles["n5"], "Polish")
         self.assertEqual(titles["n6"], "Phase Z")
 
-    @patch("backend.node_title_planner.subprocess.run")
-    def test_real_mode_uses_payload_and_sanitizes(self, run_mock) -> None:
-        planner = NodeTitlePlanner(source="real", timeout_sec=5)
-        run_mock.return_value = subprocess.CompletedProcess(
-            args=["codex", "exec", "x"],
-            returncode=0,
-            stdout=json.dumps(
-                {
-                    "titles": {
-                        "n1": "Build Authentication Flow Quickly",
-                    }
-                }
-            ),
-            stderr="",
-        )
+    def test_client_output_is_used_and_sanitized(self) -> None:
+        client = MagicMock()
+        client.send_prompt.return_value = {
+            "stdout": json.dumps({"titles": {"n1": "Build Authentication Flow Quickly"}}),
+            "thread_id": "t1",
+        }
+        planner = NodeTitlePlanner(timeout_sec=5, codex_client=client)
         titles = planner.generate_titles(
             [{"node_key": "n1", "node_prompt": "Build authentication flow", "node_type": "task"}]
         )
         self.assertEqual(titles["n1"], "Build Authentication Flow Quickly")
+        client.send_prompt.assert_called_once()
 
-    @patch("backend.node_title_planner.subprocess.run")
-    def test_real_mode_falls_back_when_exec_fails(self, run_mock) -> None:
-        planner = NodeTitlePlanner(source="real", timeout_sec=5)
-        run_mock.side_effect = FileNotFoundError("codex not found")
+    def test_transport_error_falls_back_to_heuristic(self) -> None:
+        client = MagicMock()
+        client.send_prompt.side_effect = CodexTransportError("rpc failed", "rpc_error")
+        planner = NodeTitlePlanner(timeout_sec=5, codex_client=client)
+        titles = planner.generate_titles(
+            [{"node_key": "n1", "node_prompt": "Build authentication flow with jwt", "node_type": "task"}]
+        )
+        self.assertEqual(titles["n1"], "Build authentication flow with")
+
+    def test_missing_client_uses_heuristic(self) -> None:
+        planner = NodeTitlePlanner(timeout_sec=5)
         titles = planner.generate_titles(
             [{"node_key": "n1", "node_prompt": "Build authentication flow with jwt", "node_type": "task"}]
         )

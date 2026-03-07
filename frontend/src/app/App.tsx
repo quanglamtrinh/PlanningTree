@@ -198,11 +198,6 @@ export function App() {
     () => findNode(nodes, effectiveSelectedNodeId),
     [nodes, effectiveSelectedNodeId]
   );
-  const selectedNodeHasActiveChildren = useMemo(
-    () => hasActiveChildren(nodes, selectedNode?.id ?? null),
-    [nodes, selectedNode?.id]
-  );
-
   const reconfirmations = Array.isArray(snapshot?.working_layer?.pending_plan_reconfirmations)
     ? snapshot.working_layer.pending_plan_reconfirmations
     : [];
@@ -415,20 +410,29 @@ export function App() {
     setIsCreatingNode(false);
   }
 
-  async function handleSaveNodePrompt(prompt: string) {
-    if (!selectedProjectId || !selectedNode) return;
+  async function handleSaveNodePrompt(nodeId: string, prompt: string) {
+    if (!selectedProjectId || isPreviewMode) return;
     await withErrorBoundary(async () => {
       setIsSavingPrompt(true);
-      await api.updateNodePrompt(selectedProjectId, selectedNode.id, prompt);
+      await api.updateNodePrompt(selectedProjectId, nodeId, prompt);
       await refreshSnapshot(selectedProjectId);
       await refreshVersions(selectedProjectId);
+      setSelectedNodeId(nodeId);
     });
     setIsSavingPrompt(false);
   }
 
-  async function handleSplit(mode: "walking_skeleton" | "slice", promptOverride?: string) {
-    if (!selectedProjectId || !selectedNode || isPreviewMode) return;
-    const requiresConfirm = selectedNodeHasActiveChildren;
+  async function handleSplit(
+    nodeId: string,
+    mode: "walking_skeleton" | "slice",
+    promptOverride?: string
+  ) {
+    if (!selectedProjectId || isPreviewMode) return;
+    const targetNode = findNode(nodes, nodeId);
+    if (!targetNode) {
+      return;
+    }
+    const requiresConfirm = hasActiveChildren(nodes, nodeId);
     if (requiresConfirm) {
       const approved =
         typeof window !== "undefined" && typeof window.confirm === "function"
@@ -444,7 +448,7 @@ export function App() {
       setSplitLoadingMode(mode);
       const output = await api.splitNode(
         selectedProjectId,
-        selectedNode.id,
+        nodeId,
         mode,
         promptOverride,
         requiresConfirm
@@ -462,6 +466,8 @@ export function App() {
           return node && !node.is_superseded && node.status !== "locked";
         });
         setSelectedNodeId(firstActionable ?? created[0]);
+      } else {
+        setSelectedNodeId(nodeId);
       }
     });
     setSplitLoadingMode(null);
@@ -472,7 +478,7 @@ export function App() {
     const promptOverride =
       selectedNode.prompt ??
       (typeof selectedNode.goal_parse?.what === "string" ? selectedNode.goal_parse.what : undefined);
-    await handleSplit(lastSplitMode, promptOverride);
+    await handleSplit(selectedNode.id, lastSplitMode, promptOverride);
   }
 
   async function handlePlanGates(nodeId?: string) {
@@ -535,16 +541,17 @@ export function App() {
     setIsResettingProject(false);
   }
 
-  async function handleFinishTask() {
-    if (!selectedProjectId || !selectedNode || isPreviewMode) {
+  async function handleFinishTask(nodeId: string, promptOverride?: string) {
+    if (!selectedProjectId || isPreviewMode) {
       return;
     }
     await withErrorBoundary(async () => {
-      setPlanningNodeId(selectedNode.id);
-      const output = await api.closeNode(selectedProjectId, selectedNode.id);
+      setPlanningNodeId(nodeId);
+      const output = await api.finishNode(selectedProjectId, nodeId, promptOverride);
       appendLog(output);
       await refreshSnapshot(selectedProjectId);
       await refreshVersions(selectedProjectId);
+      setSelectedNodeId(nodeId);
     });
     setPlanningNodeId(null);
   }
@@ -722,11 +729,11 @@ export function App() {
               isSavingPrompt={isSavingPrompt}
               planningNodeId={planningNodeId}
               isPreviewMode={isPreviewMode}
-              onSplitNode={async (mode, promptOverride) => {
-                await handleSplit(mode, promptOverride);
+              onSplitNode={async (nodeId, mode, promptOverride) => {
+                await handleSplit(nodeId, mode, promptOverride);
               }}
-              onPlanGates={async () => {
-                await handlePlanGates();
+              onPlanGates={async (nodeId) => {
+                await handlePlanGates(nodeId);
               }}
               onFinishTask={handleFinishTask}
               onSavePrompt={handleSaveNodePrompt}

@@ -155,6 +155,30 @@ class RealSplitPlannerTests(unittest.TestCase):
         self.assertIsNone(parsed_generation)
         self.assertIsNone(parsed_judge)
 
+    def test_parse_drift_coerces_string_boolean_and_scalar_lists(self) -> None:
+        payload = {
+            "is_drift": "false",
+            "failed_criteria": "no_overlap",
+            "reasons": "Looks fine overall",
+            "offending_items": "",
+        }
+        parsed = self.planner.parse_drift_evaluation_response(json.dumps(payload))
+        self.assertIsInstance(parsed, dict)
+        self.assertFalse(parsed["is_drift"])
+        self.assertEqual(parsed["failed_criteria"], ["no_overlap"])
+        self.assertEqual(parsed["reasons"], ["Looks fine overall"])
+        self.assertEqual(parsed["offending_items"], [])
+
+    def test_parse_drift_rejects_unknown_boolean_literal(self) -> None:
+        payload = {
+            "is_drift": "maybe",
+            "failed_criteria": [],
+            "reasons": [],
+            "offending_items": [],
+        }
+        parsed = self.planner.parse_drift_evaluation_response(json.dumps(payload))
+        self.assertIsNone(parsed)
+
     def test_validate_drift_schema_rejects_missing_is_drift(self) -> None:
         invalid = {
             "failed_criteria": [],

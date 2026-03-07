@@ -56,8 +56,6 @@ class B4PlanningContextInjectionIntegrationTests(unittest.TestCase):
             storage = Storage(data_root=data_dir)
             worker = PlanningCaptureWorker()
             worker_adapter = WorkerAdapter(
-                mode="real_codex_cli",
-                plan_source="real",
                 worker_override=worker,
             )
             interpreter = Interpreter(mode="stub")
@@ -126,4 +124,3 @@ class B4PlanningContextInjectionIntegrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

@@ -11,7 +11,7 @@ import ReactFlow, {
   useNodesInitialized,
   useReactFlow,
   type Edge,
-  type Node,
+  type Node as FlowNode,
   type NodeProps,
 } from "reactflow";
 import "reactflow/dist/style.css";
@@ -52,10 +52,14 @@ type Props = {
   isSavingPrompt: boolean;
   planningNodeId: string | null;
   isPreviewMode: boolean;
-  onSplitNode: (mode: "walking_skeleton" | "slice", promptOverride?: string) => Promise<void>;
-  onPlanGates: () => Promise<void>;
-  onFinishTask: () => Promise<void>;
-  onSavePrompt: (prompt: string) => Promise<void>;
+  onSplitNode: (
+    nodeId: string,
+    mode: "walking_skeleton" | "slice",
+    promptOverride?: string
+  ) => Promise<void>;
+  onPlanGates: (nodeId: string) => Promise<void>;
+  onFinishTask: (nodeId: string, promptOverride?: string) => Promise<void>;
+  onSavePrompt: (nodeId: string, prompt: string) => Promise<void>;
   onRetrySplit: () => Promise<void>;
   onOpenBreadcrumb: (nodeId: string) => void;
   onToggleFullscreen: () => void;
@@ -102,6 +106,7 @@ type GraphNodeData = {
   accentColor: string;
   /* ── Action menu ── */
   canSplit: boolean;
+  canFinish: boolean;
   isPlanning: boolean;
   splitLoadingMode: "walking_skeleton" | "slice" | null;
   onSplitNode: (mode: "walking_skeleton" | "slice") => void;
@@ -344,6 +349,7 @@ export function findVisibleSelectionFallback(
 type NodeActionMenuProps = {
   nodeId: string;
   canSplit: boolean;
+  canFinish: boolean;
   isPlanning: boolean;
   splitLoadingMode: "walking_skeleton" | "slice" | null;
   accentColor: string;
@@ -353,9 +359,10 @@ type NodeActionMenuProps = {
   onOpenBreadcrumb: (nodeId: string) => void;
 };
 
-function NodeActionMenu({
+export function NodeActionMenu({
   nodeId,
   canSplit,
+  canFinish,
   isPlanning,
   splitLoadingMode,
   accentColor,
@@ -371,7 +378,7 @@ function NodeActionMenu({
   useEffect(() => {
     if (!open) return;
     const handler = (e: MouseEvent) => {
-      if (!wrapperRef.current?.contains(e.target as Node)) setOpen(false);
+      if (!wrapperRef.current?.contains(e.target as globalThis.Node)) setOpen(false);
     };
     document.addEventListener("mousedown", handler, true);
     return () => document.removeEventListener("mousedown", handler, true);
@@ -382,7 +389,7 @@ function NodeActionMenu({
     onMenuOpen(open ? nodeId : null);
   }, [open, nodeId, onMenuOpen]);
 
-  if (!canSplit) return null;
+  if (!canSplit && !canFinish) return null;
 
   const busy = splitLoadingMode !== null || isPlanning;
 
@@ -413,48 +420,63 @@ function NodeActionMenu({
           style={{ position: "absolute", bottom: 0, left: "calc(100% + 8px)" }}
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="node-action-dropdown__header">Split this node</div>
-          <button
-            className="node-action-item"
-            disabled={busy}
-            onClick={() => { setOpen(false); onSplitNode("walking_skeleton"); }}
-          >
-            <span className="node-action-item__icon">⿻</span>
-            <div className="node-action-item__body">
-              <span className="node-action-item__label">
-                {splitLoadingMode === "walking_skeleton" ? "Splitting…" : "Walking Skeleton"}
-              </span>
-              <span className="node-action-item__desc">Build end-to-end thin slice</span>
-            </div>
-          </button>
-          <button
-            className="node-action-item"
-            disabled={busy}
-            onClick={() => { setOpen(false); onSplitNode("slice"); }}
-          >
-            <span className="node-action-item__icon">◧</span>
-            <div className="node-action-item__body">
-              <span className="node-action-item__label">
-                {splitLoadingMode === "slice" ? "Splitting…" : "Slice"}
-              </span>
-              <span className="node-action-item__desc">Split into vertical slice</span>
-            </div>
-          </button>
-          <div className="node-action-divider" />
-          <button
-            className="node-action-item node-action-item--finish"
-            disabled={busy || isPlanning}
-            onClick={() => { setOpen(false); onFinishTask(); }}
-          >
-            <span className="node-action-item__icon">✓</span>
-            <div className="node-action-item__body">
-              <span className="node-action-item__label">
-                {isPlanning ? "Closing…" : "Finish Task"}
-              </span>
-              <span className="node-action-item__desc">Mark node as complete</span>
-            </div>
-          </button>
-          <div className="node-action-divider" />
+          {canSplit ? (
+            <>
+              <div className="node-action-dropdown__header">Split this node</div>
+              <button
+                className="node-action-item"
+                disabled={busy}
+                onClick={() => {
+                  setOpen(false);
+                  onSplitNode("walking_skeleton");
+                }}
+              >
+                <span className="node-action-item__icon">⿻</span>
+                <div className="node-action-item__body">
+                  <span className="node-action-item__label">
+                    {splitLoadingMode === "walking_skeleton" ? "Splitting..." : "Walking Skeleton"}
+                  </span>
+                  <span className="node-action-item__desc">Build end-to-end thin slice</span>
+                </div>
+              </button>
+              <button
+                className="node-action-item"
+                disabled={busy}
+                onClick={() => {
+                  setOpen(false);
+                  onSplitNode("slice");
+                }}
+              >
+                <span className="node-action-item__icon">◧</span>
+                <div className="node-action-item__body">
+                  <span className="node-action-item__label">
+                    {splitLoadingMode === "slice" ? "Splitting..." : "Slice"}
+                  </span>
+                  <span className="node-action-item__desc">Split into vertical slice</span>
+                </div>
+              </button>
+            </>
+          ) : null}
+          {canSplit && canFinish ? <div className="node-action-divider" /> : null}
+          {canFinish ? (
+            <button
+              className="node-action-item node-action-item--finish"
+              disabled={busy}
+              onClick={() => {
+                setOpen(false);
+                onFinishTask();
+              }}
+            >
+              <span className="node-action-item__icon">✓</span>
+              <div className="node-action-item__body">
+                <span className="node-action-item__label">
+                  {isPlanning ? "Finishing..." : "Finish Task"}
+                </span>
+                <span className="node-action-item__desc">Run Codex, close node, move to next</span>
+              </div>
+            </button>
+          ) : null}
+          {canSplit || canFinish ? <div className="node-action-divider" /> : null}
           <div className="node-action-dropdown__header">Navigate</div>
           <button
             className="node-action-item node-action-item--breadcrumb"
@@ -651,6 +673,7 @@ function WorkflowNode(props: NodeProps<GraphNodeData>) {
       <NodeActionMenu
         nodeId={id}
         canSplit={data.canSplit}
+        canFinish={data.canFinish}
         isPlanning={data.isPlanning}
         splitLoadingMode={data.splitLoadingMode}
         accentColor={data.accentColor}
@@ -991,8 +1014,12 @@ export function WorkflowGraph({
 
   const flowNodes = useMemo(
     () =>
-      visibleNodes.map<Node<GraphNodeData>>((node) => {
+      visibleNodes.map<FlowNode<GraphNodeData>>((node) => {
         const directChildren = childrenById.get(node.id) ?? [];
+        const hasActiveChildren = directChildren.some((childId) => {
+          const child = nodeById.get(childId);
+          return Boolean(child && !child.isSuperseded);
+        });
         const isCollapsed = Boolean(collapsedById.get(node.id));
         return {
           id: node.id,
@@ -1029,11 +1056,18 @@ export function WorkflowGraph({
               !node.isSuperseded &&
               !isPreviewMode &&
               (node.status === "draft" || node.status === "planned"),
+            canFinish:
+              !node.isSuperseded &&
+              !isPreviewMode &&
+              !hasActiveChildren &&
+              (node.status === "draft" ||
+                node.status === "planned" ||
+                node.status === "needs_replan"),
             isPlanning: planningNodeId === node.id,
             splitLoadingMode,
             onSplitNode: (mode: "walking_skeleton" | "slice") =>
-              void onSplitNode(mode),
-            onFinishTask: () => void onFinishTask(),
+              void onSplitNode(node.id, mode),
+            onFinishTask: () => void onFinishTask(node.id),
             onMenuOpen: handleMenuOpen,
             onOpenBreadcrumb: handleOpenBreadcrumb,
           },
@@ -1054,6 +1088,7 @@ export function WorkflowGraph({
       handleInfoClick,
       edgeColor,
       isPreviewMode,
+      nodeById,
       planningNodeId,
       splitLoadingMode,
       onSplitNode,
@@ -1200,14 +1235,18 @@ type NodeInfoPanelProps = {
   planningNodeId: string | null;
   isPreviewMode: boolean;
   onClose: () => void;
-  onSplitNode: (mode: "walking_skeleton" | "slice", promptOverride?: string) => Promise<void>;
-  onPlanGates: () => Promise<void>;
-  onFinishTask: () => Promise<void>;
-  onSavePrompt: (prompt: string) => Promise<void>;
+  onSplitNode: (
+    nodeId: string,
+    mode: "walking_skeleton" | "slice",
+    promptOverride?: string
+  ) => Promise<void>;
+  onPlanGates: (nodeId: string) => Promise<void>;
+  onFinishTask: (nodeId: string, promptOverride?: string) => Promise<void>;
+  onSavePrompt: (nodeId: string, prompt: string) => Promise<void>;
   onRetrySplit: () => Promise<void>;
 };
 
-function NodeInfoPanel({
+export function NodeInfoPanel({
   node,
   currentNodeId,
   snapshot,
@@ -1250,6 +1289,7 @@ function NodeInfoPanel({
   const nodeRegistry = Array.isArray(snapshot?.tree_state?.node_registry)
     ? snapshot!.tree_state.node_registry
     : [];
+  const nodeRegistryById = new Map(nodeRegistry.map((item) => [item.id, item]));
   const unresolved = openQuestions.filter((q) => (q.status ?? "open") === "open").length;
   const pendingRecon = pendingItems.filter((i) => (i.status ?? "pending") === "pending").length;
 
@@ -1258,15 +1298,22 @@ function NodeInfoPanel({
   const isSuperseded = Boolean(node?.is_superseded);
   const status = node?.status ?? "";
   const isPlanning = planningNodeId === node?.id;
+  const currentNodePrompt =
+    node?.prompt ?? (typeof node?.goal_parse?.what === "string" ? node.goal_parse.what : "");
   const canSplit = !isSuperseded && !isPreviewMode && (status === "draft" || status === "planned");
-  const hasActiveChildren = (node?.children_ids ?? []).some((cid: string) => {
-    /* if we don't have full child data here, be conservative */
-    return Boolean(cid);
+  const hasActiveChildren = (node?.children_ids ?? []).some((childId: string) => {
+    const child = nodeRegistryById.get(childId);
+    return Boolean(child && !child.is_superseded);
   });
-  const canFinish = canSplit && !hasActiveChildren;
+  const canFinish =
+    !isSuperseded &&
+    !isPreviewMode &&
+    !hasActiveChildren &&
+    (status === "draft" || status === "planned" || status === "needs_replan");
   const canPlanReplan = !isSuperseded && !isPreviewMode && status === "needs_replan";
   const canRetrySplit = splitWarnings.some((w: SplitWarning) => w.recoverable);
   const planningMode = (node as NodeRecord & { planning_mode?: string })?.planning_mode ?? "unset";
+  const finishPromptOverride = promptDraft !== currentNodePrompt ? promptDraft : undefined;
 
   const statusAliasMap: Record<string, string> = {
     draft: "pending", planned: "planned", running: "running",
@@ -1379,15 +1426,79 @@ function NodeInfoPanel({
               <button
                 type="button"
                 disabled={isSavingPrompt || isSuperseded || isPreviewMode}
-                onClick={() => void onSavePrompt(promptDraft)}
+                onClick={() => {
+                  if (!node) {
+                    return;
+                  }
+                  void onSavePrompt(node.id, promptDraft);
+                }}
               >
                 {isSavingPrompt ? "Saving…" : "Save Prompt"}
               </button>
             </div>
 
+            {canSplit || canFinish ? (
+              <div className="inline-actions" style={{ marginTop: 8 }}>
+                {canSplit ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!node) {
+                          return;
+                        }
+                        void onSplitNode(node.id, "walking_skeleton", promptDraft);
+                      }}
+                      disabled={splitLoadingMode !== null}
+                    >
+                      {splitLoadingMode === "walking_skeleton" ? "Splitting WS..." : "Walking Skeleton"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!node) {
+                          return;
+                        }
+                        void onSplitNode(node.id, "slice", promptDraft);
+                      }}
+                      disabled={splitLoadingMode !== null}
+                    >
+                      {splitLoadingMode === "slice" ? "Splitting Slice..." : "Slice"}
+                    </button>
+                  </>
+                ) : null}
+                {canFinish ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!node) {
+                        return;
+                      }
+                      void onFinishTask(node.id, finishPromptOverride);
+                    }}
+                    disabled={isPlanning}
+                  >
+                    {isPlanning ? "Finishing..." : "Finish Task"}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+            {!canFinish && hasActiveChildren && !isSuperseded && !isPreviewMode ? (
+              <p className="hint-warning">Finish is disabled while this node has active children.</p>
+            ) : null}
+
             {canPlanReplan ? (
               <div className="inline-actions" style={{ marginTop: 8 }}>
-                <button type="button" onClick={() => void onPlanGates()} disabled={isPlanning}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!node) {
+                      return;
+                    }
+                    void onPlanGates(node.id);
+                  }}
+                  disabled={isPlanning}
+                >
                   {isPlanning ? "Planning…" : "Plan Gates"}
                 </button>
               </div>

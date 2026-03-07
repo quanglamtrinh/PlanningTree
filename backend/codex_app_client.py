@@ -1,10 +1,4 @@
-"""Codex App Server client — transport abstraction + JSON-RPC/HTTP facade.
-
-Provides CodexAppClient as a drop-in replacement for subprocess.run([codex, "exec", prompt]).
-Two transports are available:
-  - StdioTransport: JSON-RPC 2.0 over stdio (codex app-server --json-rpc child process)
-  - HttpTransport:  OpenAI Responses API fallback (when stdio binary is unavailable)
-"""
+"""Codex App Server client over local stdio JSON-RPC."""
 
 from __future__ import annotations
 
@@ -12,18 +6,23 @@ import json
 import logging
 import os
 import subprocess
+import sys
 import threading
-import uuid
 from abc import ABC, abstractmethod
 from concurrent.futures import Future
+from dataclasses import dataclass, field
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# Exceptions
-# ---------------------------------------------------------------------------
+@dataclass
+class _TurnState:
+    event: threading.Event = field(default_factory=threading.Event)
+    stdout_parts: list[str] = field(default_factory=list)
+    final_text: str | None = None
+    error_message: str | None = None
+
 
 class CodexTransportError(Exception):
     """Base error for transport failures."""
@@ -47,16 +46,12 @@ class CodexTransportNotFound(CodexTransportError):
         super().__init__(message, "not_found")
 
 
-# ---------------------------------------------------------------------------
-# Transport protocol (ABC)
-# ---------------------------------------------------------------------------
-
 class CodexTransport(ABC):
     """Abstract transport for sending prompts to Codex."""
 
     @abstractmethod
     def start(self) -> None:
-        """Initialize the transport (spawn process, create HTTP client, etc.)."""
+        """Initialize the transport."""
 
     @abstractmethod
     def stop(self) -> None:
@@ -72,16 +67,13 @@ class CodexTransport(ABC):
         prompt: str,
         thread_id: str | None = None,
         timeout_sec: int = 120,
+        cwd: str | None = None,
     ) -> dict[str, Any]:
-        """Send a prompt and return ``{"stdout": text, "thread_id": id}``."""
+        """Send a prompt and return {"stdout": text, "thread_id": id}."""
 
-
-# ---------------------------------------------------------------------------
-# StdioTransport — JSON-RPC 2.0 over stdio
-# ---------------------------------------------------------------------------
 
 class StdioTransport(CodexTransport):
-    """Persistent child process running ``codex app-server --json-rpc``."""
+    """Persistent child process running `codex app-server` over stdio."""
 
     def __init__(
         self,
@@ -92,21 +84,23 @@ class StdioTransport(CodexTransport):
         self.api_key = api_key or os.environ.get("OPENAI_API_KEY", "")
         self._process: subprocess.Popen[str] | None = None
         self._reader_thread: threading.Thread | None = None
+        self._stderr_thread: threading.Thread | None = None
         self._pending: dict[int, Future[dict[str, Any]]] = {}
+        self._turn_states: dict[str, _TurnState] = {}
         self._next_id = 0
         self._lock = threading.Lock()
-
-    # -- lifecycle -----------------------------------------------------------
+        self._prompt_lock = threading.Lock()
+        self._initialized = False
 
     def start(self) -> None:
         if self._process is not None and self._process.poll() is None:
-            return  # already running
+            return
         env = {**os.environ}
         if self.api_key:
             env["OPENAI_API_KEY"] = self.api_key
         try:
             self._process = subprocess.Popen(
-                [self.codex_cmd, "app-server", "--json-rpc"],
+                self._command_args(),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -118,11 +112,12 @@ class StdioTransport(CodexTransport):
         except FileNotFoundError as exc:
             raise CodexTransportNotFound(
                 f"Codex binary not found at '{self.codex_cmd}': {exc}"
-            )
-        self._reader_thread = threading.Thread(
-            target=self._read_loop, daemon=True
-        )
+            ) from exc
+        self._reader_thread = threading.Thread(target=self._read_loop, daemon=True)
         self._reader_thread.start()
+        self._stderr_thread = threading.Thread(target=self._read_stderr_loop, daemon=True)
+        self._stderr_thread.start()
+        self._initialized = False
         logger.info("StdioTransport started (pid=%s)", self._process.pid)
 
     def stop(self) -> None:
@@ -130,6 +125,8 @@ class StdioTransport(CodexTransport):
         if proc is None:
             return
         self._process = None
+        self._reader_thread = None
+        self._stderr_thread = None
         try:
             proc.terminate()
             proc.wait(timeout=5)
@@ -138,7 +135,6 @@ class StdioTransport(CodexTransport):
                 proc.kill()
             except Exception:
                 pass
-        # Fail any pending futures.
         with self._lock:
             for future in self._pending.values():
                 if not future.done():
@@ -146,48 +142,33 @@ class StdioTransport(CodexTransport):
                         CodexTransportError("Transport stopped", "stopped")
                     )
             self._pending.clear()
+            for state in self._turn_states.values():
+                if not state.error_message:
+                    state.error_message = "Transport stopped"
+                state.event.set()
+            self._turn_states.clear()
         logger.info("StdioTransport stopped")
 
     def is_alive(self) -> bool:
         return self._process is not None and self._process.poll() is None
-
-    # -- public API ----------------------------------------------------------
 
     def send_prompt(
         self,
         prompt: str,
         thread_id: str | None = None,
         timeout_sec: int = 120,
+        cwd: str | None = None,
     ) -> dict[str, Any]:
         if not self.is_alive():
             raise CodexTransportNotFound("StdioTransport process is not alive")
+        with self._prompt_lock:
+            return self._send_prompt_modern(prompt, thread_id=thread_id, timeout_sec=timeout_sec, cwd=cwd)
 
-        # Create a thread if none provided.
-        if not thread_id:
-            try:
-                resp = self._rpc("threads.create", {}, timeout=min(10, timeout_sec))
-                thread_id = resp.get("thread_id", str(uuid.uuid4()))
-            except CodexTransportError:
-                thread_id = str(uuid.uuid4())
-
-        # Send prompt as a turn.
-        turn = self._rpc(
-            "turns.create",
-            {"thread_id": thread_id, "content": prompt},
-            timeout=timeout_sec,
-        )
-
-        # Extract text content from response items.
-        text_parts: list[str] = []
-        for item in turn.get("items", []):
-            if isinstance(item, dict) and item.get("type") == "text":
-                content = item.get("content", "")
-                if isinstance(content, str):
-                    text_parts.append(content)
-
-        return {"stdout": "".join(text_parts), "thread_id": thread_id}
-
-    # -- JSON-RPC internals --------------------------------------------------
+    def _command_args(self) -> list[str]:
+        command = str(self.codex_cmd or "").strip()
+        if command.lower().endswith(".py"):
+            return [sys.executable, command, "app-server"]
+        return [command or "codex", "app-server"]
 
     def _rpc(
         self,
@@ -197,40 +178,207 @@ class StdioTransport(CodexTransport):
     ) -> dict[str, Any]:
         with self._lock:
             self._next_id += 1
-            req_id = self._next_id
+            request_id = self._next_id
 
         future: Future[dict[str, Any]] = Future()
-        self._pending[req_id] = future
-
+        self._pending[request_id] = future
         request_line = json.dumps(
-            {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params},
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "method": method,
+                "params": params,
+            },
             ensure_ascii=True,
         )
 
         proc = self._process
         if proc is None or proc.stdin is None:
-            self._pending.pop(req_id, None)
+            self._pending.pop(request_id, None)
             raise CodexTransportNotFound("StdioTransport process is not alive")
 
         try:
             proc.stdin.write(request_line + "\n")
             proc.stdin.flush()
         except (BrokenPipeError, OSError) as exc:
-            self._pending.pop(req_id, None)
+            self._pending.pop(request_id, None)
             raise CodexTransportError(
-                f"Failed to write to stdin: {exc}", "io_error"
-            )
+                f"Failed to write to stdin: {exc}",
+                "io_error",
+            ) from exc
 
         try:
             return future.result(timeout=timeout)
-        except TimeoutError:
-            self._pending.pop(req_id, None)
+        except TimeoutError as exc:
+            self._pending.pop(request_id, None)
             raise CodexTransportTimeout(
                 f"RPC '{method}' timed out after {timeout}s"
+            ) from exc
+
+    def _send_prompt_modern(
+        self,
+        prompt: str,
+        *,
+        thread_id: str | None,
+        timeout_sec: int,
+        cwd: str | None,
+    ) -> dict[str, Any]:
+        self._initialize_session(timeout_sec)
+
+        resolved_thread_id = thread_id
+        if resolved_thread_id:
+            response = self._rpc(
+                "thread/resume",
+                {
+                    "threadId": resolved_thread_id,
+                    "cwd": cwd or None,
+                    "approvalPolicy": "never",
+                    "sandbox": "danger-full-access",
+                    "persistExtendedHistory": False,
+                },
+                timeout=min(10, timeout_sec),
             )
+        else:
+            response = self._rpc(
+                "thread/start",
+                {
+                    "cwd": cwd or None,
+                    "approvalPolicy": "never",
+                    "sandbox": "danger-full-access",
+                    "experimentalRawEvents": False,
+                    "persistExtendedHistory": False,
+                },
+                timeout=min(10, timeout_sec),
+            )
+        resolved_thread_id = self._extract_thread_id(response)
+
+        turn_response = self._rpc(
+            "turn/start",
+            {
+                "threadId": resolved_thread_id,
+                "cwd": cwd or None,
+                "approvalPolicy": "never",
+                "sandboxPolicy": {"type": "dangerFullAccess"},
+                "input": [
+                    {
+                        "type": "text",
+                        "text": prompt,
+                        "text_elements": [],
+                    }
+                ],
+            },
+            timeout=min(30, timeout_sec),
+        )
+        turn = turn_response.get("turn", {})
+        if not isinstance(turn, dict):
+            raise CodexTransportError("turn/start returned invalid response", "rpc_error")
+        turn_id = turn.get("id")
+        if not isinstance(turn_id, str) or not turn_id.strip():
+            raise CodexTransportError("turn/start did not return a turn id", "rpc_error")
+
+        stdout = self._wait_for_turn_output(turn_id, timeout_sec)
+        return {"stdout": stdout, "thread_id": resolved_thread_id}
+
+    def _initialize_session(self, timeout_sec: int) -> None:
+        if self._initialized:
+            return
+        self._rpc(
+            "initialize",
+            {
+                "clientInfo": {
+                    "name": "PlanningTree",
+                    "version": "0.1.0",
+                },
+                "capabilities": None,
+            },
+            timeout=min(10, timeout_sec),
+        )
+        self._initialized = True
+
+    def _extract_thread_id(self, payload: dict[str, Any]) -> str:
+        thread = payload.get("thread", {})
+        if isinstance(thread, dict):
+            thread_id = thread.get("id")
+            if isinstance(thread_id, str) and thread_id.strip():
+                return thread_id
+        thread_id = payload.get("thread_id")
+        if isinstance(thread_id, str) and thread_id.strip():
+            return thread_id
+        raise CodexTransportError("App server did not return a thread id", "rpc_error")
+
+    def _get_turn_state(self, turn_id: str) -> _TurnState:
+        with self._lock:
+            state = self._turn_states.get(turn_id)
+            if state is None:
+                state = _TurnState()
+                self._turn_states[turn_id] = state
+            return state
+
+    def _wait_for_turn_output(self, turn_id: str, timeout_sec: int) -> str:
+        state = self._get_turn_state(turn_id)
+        if not state.event.wait(timeout_sec):
+            with self._lock:
+                self._turn_states.pop(turn_id, None)
+            raise CodexTransportTimeout(f"turn/start timed out after {timeout_sec}s")
+
+        with self._lock:
+            self._turn_states.pop(turn_id, None)
+
+        if state.error_message:
+            raise CodexTransportError(state.error_message, "rpc_error")
+        if state.stdout_parts:
+            return "".join(state.stdout_parts)
+        return state.final_text or ""
+
+    def _handle_notification(self, method: str, params: Any) -> None:
+        if not isinstance(params, dict):
+            return
+
+        if method == "item/agentMessage/delta":
+            turn_id = params.get("turnId")
+            delta = params.get("delta")
+            if isinstance(turn_id, str) and isinstance(delta, str):
+                state = self._get_turn_state(turn_id)
+                state.stdout_parts.append(delta)
+            return
+
+        if method == "item/completed":
+            turn_id = params.get("turnId")
+            item = params.get("item", {})
+            if not isinstance(turn_id, str) or not isinstance(item, dict):
+                return
+            if item.get("type") != "agentMessage":
+                return
+            text = item.get("text")
+            if isinstance(text, str):
+                state = self._get_turn_state(turn_id)
+                if not state.stdout_parts:
+                    state.final_text = text
+            return
+
+        if method == "turn/completed":
+            turn = params.get("turn", {})
+            if not isinstance(turn, dict):
+                return
+            turn_id = turn.get("id")
+            if not isinstance(turn_id, str):
+                return
+            state = self._get_turn_state(turn_id)
+            status = str(turn.get("status", "")).strip().lower()
+            error = turn.get("error")
+            if status == "failed":
+                if isinstance(error, dict):
+                    message = error.get("message")
+                    if isinstance(message, str) and message.strip():
+                        state.error_message = message
+                    else:
+                        state.error_message = json.dumps(error, ensure_ascii=True)
+                else:
+                    state.error_message = "App server turn failed"
+            state.event.set()
+            return
 
     def _read_loop(self) -> None:
-        """Background thread: read JSONL responses from stdout."""
         proc = self._process
         if proc is None or proc.stdout is None:
             return
@@ -240,28 +388,32 @@ class StdioTransport(CodexTransport):
                 if not line:
                     continue
                 try:
-                    msg = json.loads(line)
+                    message = json.loads(line)
                 except json.JSONDecodeError:
                     logger.debug("StdioTransport: non-JSON line: %s", line[:200])
                     continue
 
-                msg_id = msg.get("id")
-                if msg_id is not None and msg_id in self._pending:
-                    future = self._pending.pop(msg_id)
-                    if "error" in msg:
-                        err = msg["error"]
+                message_id = message.get("id")
+                if message_id is not None and message_id in self._pending:
+                    future = self._pending.pop(message_id)
+                    if "error" in message:
+                        error = message["error"]
                         future.set_exception(
                             CodexTransportError(
-                                err.get("message", "RPC error"),
+                                error.get("message", "RPC error"),
                                 "rpc_error",
                             )
                         )
                     else:
-                        future.set_result(msg.get("result", {}))
+                        future.set_result(message.get("result", {}))
+                    continue
+
+                method = message.get("method")
+                if isinstance(method, str):
+                    self._handle_notification(method, message.get("params"))
         except Exception:
             logger.debug("StdioTransport reader loop exited", exc_info=True)
         finally:
-            # Fail any remaining pending futures.
             with self._lock:
                 for future in list(self._pending.values()):
                     if not future.done():
@@ -269,89 +421,28 @@ class StdioTransport(CodexTransport):
                             CodexTransportError("Reader loop ended", "reader_closed")
                         )
                 self._pending.clear()
+                for state in self._turn_states.values():
+                    if not state.error_message:
+                        state.error_message = "Reader loop ended"
+                    state.event.set()
+                self._turn_states.clear()
 
-
-# ---------------------------------------------------------------------------
-# HttpTransport — OpenAI Responses API fallback
-# ---------------------------------------------------------------------------
-
-class HttpTransport(CodexTransport):
-    """Fallback when ``codex app-server`` stdio mode is not available.
-
-    Uses OpenAI Responses API directly via the ``openai`` Python SDK.
-    """
-
-    def __init__(
-        self,
-        api_key: str | None = None,
-        model: str = "codex-mini-latest",
-    ) -> None:
-        self._api_key = api_key or os.environ.get("OPENAI_API_KEY", "")
-        self.model = model
-        self._client: Any = None  # openai.OpenAI instance (lazy import)
-
-    def start(self) -> None:
+    def _read_stderr_loop(self) -> None:
+        proc = self._process
+        if proc is None or proc.stderr is None:
+            return
         try:
-            from openai import OpenAI  # noqa: F811 — lazy import
-        except ImportError:
-            raise CodexTransportError(
-                "openai package not installed. Install with: pip install openai",
-                "dependency_missing",
-            )
-        self._client = OpenAI(api_key=self._api_key)
-        logger.info("HttpTransport started (model=%s)", self.model)
+            for raw_line in proc.stderr:
+                line = raw_line.rstrip()
+                if not line:
+                    continue
+                logger.debug("StdioTransport stderr: %s", line[:500])
+        except Exception:
+            logger.debug("StdioTransport stderr loop exited", exc_info=True)
 
-    def stop(self) -> None:
-        self._client = None
-        logger.info("HttpTransport stopped")
-
-    def is_alive(self) -> bool:
-        return self._client is not None
-
-    def send_prompt(
-        self,
-        prompt: str,
-        thread_id: str | None = None,
-        timeout_sec: int = 120,
-    ) -> dict[str, Any]:
-        if not self.is_alive():
-            raise CodexTransportNotFound("HttpTransport not started")
-
-        kwargs: dict[str, Any] = {"model": self.model, "input": prompt}
-        if thread_id:
-            kwargs["previous_response_id"] = thread_id
-
-        try:
-            response = self._client.responses.create(
-                **kwargs, timeout=timeout_sec
-            )
-        except Exception as exc:
-            msg = str(exc).lower()
-            if "timeout" in msg or "timed out" in msg:
-                raise CodexTransportTimeout(str(exc))
-            raise CodexTransportError(str(exc), "api_error")
-
-        # Extract text from response output.
-        text_parts: list[str] = []
-        for item in response.output:
-            if item.type == "message":
-                for content_block in item.content:
-                    if hasattr(content_block, "text"):
-                        text_parts.append(content_block.text)
-
-        return {"stdout": "".join(text_parts), "thread_id": response.id}
-
-
-# ---------------------------------------------------------------------------
-# CodexAppClient — facade
-# ---------------------------------------------------------------------------
 
 class CodexAppClient:
-    """High-level client wrapping a ``CodexTransport``.
-
-    Drop-in replacement for ``subprocess.run([codex, "exec", prompt])``.
-    Returns ``{"stdout": text, "thread_id": id}`` from ``send_prompt()``.
-    """
+    """High-level client wrapping a CodexTransport."""
 
     def __init__(self, transport: CodexTransport) -> None:
         self._transport = transport
@@ -366,17 +457,46 @@ class CodexAppClient:
             self._transport.stop()
             self._started = False
 
+    def restart(self) -> None:
+        self.stop()
+        self.start()
+
     def is_alive(self) -> bool:
         return self._started and self._transport.is_alive()
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "client_class": type(self).__name__,
+            "transport_class": type(self._transport).__name__,
+            "client_started": self._started,
+            "client_alive": self.is_alive(),
+        }
+
+    def probe(self, timeout_sec: int = 10, cwd: str | None = None) -> dict[str, Any]:
+        response = self.send_prompt(
+            "Reply with the exact text OK.",
+            timeout_sec=max(1, int(timeout_sec)),
+            cwd=cwd,
+        )
+        stdout = str(response.get("stdout", ""))
+        return {
+            "ok": True,
+            "thread_id": response.get("thread_id"),
+            "stdout_preview": stdout[:120],
+        }
 
     def send_prompt(
         self,
         prompt: str,
         thread_id: str | None = None,
         timeout_sec: int = 120,
+        cwd: str | None = None,
     ) -> dict[str, Any]:
         if not self.is_alive():
             self.start()
         return self._transport.send_prompt(
-            prompt, thread_id=thread_id, timeout_sec=timeout_sec
+            prompt,
+            thread_id=thread_id,
+            timeout_sec=timeout_sec,
+            cwd=cwd,
         )

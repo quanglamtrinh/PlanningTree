@@ -1,16 +1,19 @@
 from __future__ import annotations
 
+import logging
 import re
-import subprocess
 from typing import TYPE_CHECKING, Any, Protocol
 
 from .codex_app_client import CodexTransportError, CodexTransportTimeout
-from .codex_planner import RealCodexPlanner
-from .codex_worker import CodexAppWorker, DeterministicStubWorker, RealCodexCliWorker
+from .codex_planner import CodexPlanner
+from .codex_worker import CodexAppWorker
 from .split_planner import RealSplitPlanner
 
 if TYPE_CHECKING:
     from .codex_app_client import CodexAppClient
+
+
+logger = logging.getLogger(__name__)
 
 
 class _RunWorker(Protocol):
@@ -19,16 +22,13 @@ class _RunWorker(Protocol):
 
 class WorkerAdapter:
     ALLOWED_PLANNING_SOURCES = {
-        "deterministic_config",
         "real",
-        "legacy_fallback",
         "fallback_parse_error",
         "fallback_exec_error",
         "fallback_schema_error",
     }
     ALLOWED_SPLIT_SOURCES = {
         "real",
-        "deterministic_config",
         "fallback_timeout",
         "fallback_parse",
         "fallback_schema",
@@ -46,27 +46,19 @@ class WorkerAdapter:
 
     def __init__(
         self,
-        mode: str = "real_codex_cli",
-        plan_source: str = "deterministic",
         plan_timeout_sec: int = 60,
-        split_source: str = "real",
         split_timeout_sec: int = 60,
         split_soft_ws_epics: int = 3,
         split_soft_slice_subtasks: int = 5,
         split_hard_limit: int = 12,
-        codex_cmd: str = "codex",
         worker_override: Any | None = None,
         planner_override: Any | None = None,
         split_planner_override: Any | None = None,
         codex_client: CodexAppClient | None = None,
         checkpointer: Any | None = None,
     ) -> None:
-        self.mode = self._normalize_mode(mode)
-        self.plan_source = self._normalize_plan_source(plan_source)
         self.plan_timeout_sec = max(1, int(plan_timeout_sec))
-        self.split_source = self._normalize_split_source(split_source)
         self.split_timeout_sec = max(1, int(split_timeout_sec))
-        self.codex_cmd = codex_cmd
         self.split_soft_ws_epics = max(1, int(split_soft_ws_epics))
         self.split_soft_slice_subtasks = max(1, int(split_soft_slice_subtasks))
         self.split_hard_limit = max(2, int(split_hard_limit))
@@ -75,62 +67,81 @@ class WorkerAdapter:
         self._split_planner_override = split_planner_override
         self._codex_client = codex_client
         self._checkpointer = checkpointer
-        if codex_client is not None and self.mode == "codex_app":
-            self.real_worker = CodexAppWorker(client=codex_client)
-        else:
-            self.real_worker = RealCodexCliWorker(codex_cmd=codex_cmd)
-        self.stub_worker = DeterministicStubWorker()
-        self.real_planner = RealCodexPlanner(
-            codex_cmd=codex_cmd,
-            timeout_sec=self.plan_timeout_sec,
-            codex_client=codex_client,
+        self.codex_worker = (
+            CodexAppWorker(client=codex_client) if codex_client is not None else None
         )
-        self.real_split_planner = RealSplitPlanner(
-            codex_cmd=codex_cmd,
+        self.codex_planner = (
+            CodexPlanner(
+                timeout_sec=self.plan_timeout_sec,
+                codex_client=codex_client,
+            )
+            if codex_client is not None
+            else None
+        )
+        self.split_planner = RealSplitPlanner(
+            codex_cmd="codex",
             timeout_sec=self.split_timeout_sec,
             ws_soft_cap=self.split_soft_ws_epics,
             slice_soft_cap=self.split_soft_slice_subtasks,
             hard_limit=self.split_hard_limit,
         )
 
-    def _normalize_mode(self, mode: str) -> str:
-        value = str(mode or "").strip().lower()
-        if value in {"stub", "deterministic_stub"}:
-            return "deterministic_stub"
-        if value in {"codex_app", "codex_app_server"}:
-            return "codex_app"
-        if value in {"real", "real_codex_cli"}:
-            return "real_codex_cli"
-        return "real_codex_cli"
-
-    def _normalize_plan_source(self, plan_source: str) -> str:
-        value = str(plan_source or "").strip().lower()
-        if value in {"real", "deterministic"}:
-            return value
-        return "deterministic"
-
-    def _normalize_split_source(self, split_source: str) -> str:
-        value = str(split_source or "").strip().lower()
-        if value in {"real", "deterministic"}:
-            return value
-        return "real"
-
     def _worker(self) -> Any:
         if self._worker_override is not None:
             return self._worker_override
-        if self.mode == "deterministic_stub":
-            return self.stub_worker
-        return self.real_worker
+        if self.codex_worker is None:
+            raise RuntimeError("Codex App client is required for gate execution")
+        return self.codex_worker
 
     def _planner(self) -> Any:
         if self._planner_override is not None:
             return self._planner_override
-        return self.real_planner
+        if self.codex_planner is None:
+            raise RuntimeError("Codex App client is required for gate planning")
+        return self.codex_planner
 
     def _split_planner(self) -> Any:
         if self._split_planner_override is not None:
             return self._split_planner_override
-        return self.real_split_planner
+        return self.split_planner
+
+    def split_worker_status(self, probe: bool = False) -> dict[str, Any]:
+        status: dict[str, Any] = {
+            "worker_class": type(self).__name__,
+            "execution_path": (
+                "Orchestrator.split_node -> WorkerAdapter.split_node -> split_graph "
+                "-> CodexAppClient.send_prompt -> StdioTransport -> codex app-server"
+            ),
+            "planner_class": type(self._split_planner()).__name__,
+            "client_class": None,
+            "transport_class": None,
+            "client_started": False,
+            "client_alive": False,
+            "probe_ok": None,
+            "probe_error": None,
+        }
+        if self._codex_client is None:
+            return status
+
+        status.update(self._codex_client.status())
+        if not probe:
+            return status
+
+        try:
+            probe_result = self._codex_client.probe(
+                timeout_sec=min(10, self.split_timeout_sec)
+            )
+        except CodexTransportError as exc:
+            status["probe_ok"] = False
+            status["probe_error"] = str(exc)
+            status["client_alive"] = bool(self._codex_client.is_alive())
+            return status
+
+        status["probe_ok"] = bool(probe_result.get("ok"))
+        status["probe_thread_id"] = probe_result.get("thread_id")
+        status["probe_preview"] = probe_result.get("stdout_preview", "")
+        status["client_alive"] = bool(self._codex_client.is_alive())
+        return status
 
     def _default_gate_title(self, task_context: dict[str, Any]) -> str:
         goal_parse = task_context.get("node_goal_parse", {})
@@ -226,22 +237,6 @@ class WorkerAdapter:
         }
 
     def plan_gates(self, task_context: dict[str, Any]) -> dict[str, Any]:
-        if self.mode == "deterministic_stub":
-            warnings: list[str] = []
-            if self.plan_source == "real":
-                warnings.append("plan_source_real_overridden_by_stub_mode")
-            return self._deterministic_plan_result(
-                task_context,
-                planning_source="deterministic_config",
-                warnings=warnings,
-            )
-
-        if self.plan_source != "real":
-            return self._deterministic_plan_result(
-                task_context,
-                planning_source="deterministic_config",
-            )
-
         if self._worker_override is not None:
             method = getattr(self._worker_override, "plan_gates", None)
             if callable(method):
@@ -252,7 +247,7 @@ class WorkerAdapter:
                 )
             return self._deterministic_plan_result(
                 task_context,
-                planning_source="legacy_fallback",
+                planning_source="fallback_exec_error",
                 warnings=["worker_missing_plan_gates_method"],
             )
 
@@ -596,50 +591,28 @@ class WorkerAdapter:
                 raise ValueError("slice subtasks must be within 2..10")
 
     def _run_split_codex_call(self, prompt: str, stage: str, thread_id: str | None = None) -> dict[str, Any]:
-        if self._codex_client is not None:
-            return self._run_split_via_client(prompt, stage, thread_id=thread_id)
+        if self._codex_client is None:
+            raise RuntimeError("Codex App client is required for split execution")
+        return self._run_split_via_client(prompt, stage, thread_id=thread_id)
+
+    def _recover_split_transport(self, stage: str, exc: CodexTransportError) -> None:
+        if self._codex_client is None:
+            return
         try:
-            result = subprocess.run(
-                [self.codex_cmd, "exec", prompt],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=self.split_timeout_sec,
-            )
-        except subprocess.TimeoutExpired:
-            return {
-                "ok": False,
-                "split_source": "fallback_timeout",
-                "warning": self._warning(
-                    code="fallback_timeout",
-                    message=f"{stage} timed out; deterministic fallback applied.",
-                    recoverable=True,
-                    action_hint="retry_real_split",
-                ),
-            }
-        except FileNotFoundError:
-            return {
-                "ok": False,
-                "split_source": "fallback_error",
-                "warning": self._warning(
-                    code="fallback_error",
-                    message=f"{stage} failed because Codex CLI was not found.",
-                    recoverable=False,
-                    action_hint="edit_prompt_then_retry",
-                ),
-            }
+            self._codex_client.restart()
         except Exception:
-            return {
-                "ok": False,
-                "split_source": "fallback_error",
-                "warning": self._warning(
-                    code="fallback_error",
-                    message=f"{stage} failed due to unexpected split execution error.",
-                    recoverable=True,
-                    action_hint="retry_real_split",
-                ),
-            }
-        return {"ok": True, "stdout": result.stdout or "", "returncode": result.returncode}
+            logger.warning(
+                "Failed to restart Codex App client after %s failure: %s",
+                stage,
+                exc,
+                exc_info=True,
+            )
+        else:
+            logger.warning(
+                "Restarted Codex App client after %s failure: %s",
+                stage,
+                exc,
+            )
 
     def _run_split_via_client(self, prompt: str, stage: str, thread_id: str | None = None) -> dict[str, Any]:
         """Route split codex call through CodexAppClient."""
@@ -654,6 +627,7 @@ class WorkerAdapter:
                 "thread_id": response.get("thread_id"),
             }
         except CodexTransportError as exc:
+            self._recover_split_transport(stage, exc)
             if isinstance(exc, CodexTransportTimeout):
                 return {
                     "ok": False,
@@ -802,33 +776,6 @@ class WorkerAdapter:
         mode = str(task_context.get("split_mode", "")).strip().lower()
         if mode not in {"walking_skeleton", "slice"}:
             raise ValueError("split_mode must be walking_skeleton or slice")
-
-        if self.mode == "deterministic_stub" or self.split_source != "real":
-            deterministic = self._deterministic_split_result(mode, task_context)
-            warnings: list[dict[str, Any]] = []
-            if self.mode == "deterministic_stub" and self.split_source == "real":
-                warnings.append(
-                    self._warning(
-                        code="deterministic_config",
-                        message="Split source 'real' was overridden by deterministic stub mode.",
-                        recoverable=True,
-                        action_hint="retry_real_split",
-                    )
-                )
-            return {
-                "split_source": "deterministic_config",
-                "split_result": deterministic["split_result"],
-                "split_warnings": warnings,
-                "drift_diagnostics": {
-                    "total_attempts": 0,
-                    "drift_retry_count": 0,
-                    "last_failed_criteria": [],
-                    "last_drift_reasons": [],
-                    "parent_chain_depth": int(task_context.get("parent_chain_depth", 0)),
-                    "parent_chain_truncated": bool(task_context.get("parent_chain_truncated", False)),
-                    "failure_stage": None,
-                },
-            }
         return self._real_split_with_drift(mode, task_context, progress_callback=progress_callback)
 
     def run_gate(self, task_context: dict[str, Any]) -> dict[str, Any]:
@@ -841,3 +788,14 @@ class WorkerAdapter:
         if callable(run_method):
             return run_method(task_context)
         raise TypeError("Worker must implement run_gate(task_context) or run(task_context)")
+
+    def run_finish_task(self, task_context: dict[str, Any]) -> dict[str, Any]:
+        worker = self._worker()
+        run_finish_method = getattr(worker, "run_finish_task", None)
+        if callable(run_finish_method):
+            return run_finish_method(task_context)
+
+        run_method = getattr(worker, "run", None)
+        if callable(run_method):
+            return run_method(task_context)
+        raise TypeError("Worker must implement run_finish_task(task_context) or run(task_context)")

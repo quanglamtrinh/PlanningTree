@@ -9,6 +9,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from backend.main import create_app
+from backend.tests.support.codex_test_utils import fake_codex_cmd
 
 
 class NodeNamingIntegrationTests(unittest.TestCase):
@@ -18,10 +19,16 @@ class NodeNamingIntegrationTests(unittest.TestCase):
         self.addCleanup(data_dir.cleanup)
         self.addCleanup(ws_dir.cleanup)
         os.environ["PLANNINGTREE_DATA_ROOT"] = data_dir.name
-        os.environ["PLANNINGTREE_WORKER_MODE"] = "deterministic_stub"
-        os.environ["PLANNINGTREE_SPLIT_SOURCE"] = "deterministic"
-        os.environ["PLANNINGTREE_NODE_TITLE_SOURCE"] = "deterministic"
+        os.environ["PLANNINGTREE_CODEX_CMD"] = fake_codex_cmd()
         os.environ["PLANNINGTREE_INTERPRETER_MODE"] = "stub"
+        for key in [
+            "PLANNINGTREE_WORKER_MODE",
+            "PLANNINGTREE_SPLIT_SOURCE",
+            "PLANNINGTREE_NODE_TITLE_SOURCE",
+            "PLANNINGTREE_PLAN_SOURCE",
+            "PLANNINGTREE_CODEX_TRANSPORT",
+        ]:
+            os.environ.pop(key, None)
         app = create_app()
         client = TestClient(app)
         project_id = client.post(

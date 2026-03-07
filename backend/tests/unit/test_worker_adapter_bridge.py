@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import subprocess
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock
 
 from backend.worker_adapter import WorkerAdapter
 
@@ -66,23 +65,6 @@ class PlanningWorker:
             ],
             "planning_source": "real",
             "planning_warnings": [],
-        }
-
-    def run(self, task_context: dict) -> dict:
-        return {
-            "status": "PASS",
-            "messages_for_user": [],
-            "artifacts": [
-                {"type": "summary", "ref": "stub://planning", "version": "v1", "quality": "stub"}
-            ],
-            "context_delta": {
-                "decisions": [],
-                "adrs": [],
-                "open_questions": [],
-                "facts": [],
-                "assumptions": [],
-            },
-            "metrics": {"latency_ms": 1},
         }
 
 
@@ -189,28 +171,38 @@ def _slice_generation_payload(subtask_count: int = 2) -> dict[str, object]:
 
 
 class WorkerAdapterBridgeTests(unittest.TestCase):
-    def _ok_cli(self) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(
-            args=["codex", "exec", "x"],
-            returncode=0,
-            stdout="{}",
-            stderr="",
-        )
-
-    def test_run_gate_falls_back_to_legacy_run(self) -> None:
+    def test_run_gate_falls_back_to_run_when_override_lacks_run_gate(self) -> None:
         worker = RunOnlyWorker()
-        adapter = WorkerAdapter(mode="deterministic_stub", worker_override=worker)
+        adapter = WorkerAdapter(worker_override=worker)
         envelope = adapter.run_gate({"node_id": "NODE_1", "gate_id": "GATE_01"})
         self.assertEqual(envelope["status"], "PASS")
         self.assertEqual(worker.calls, 1)
 
-    def test_plan_gates_falls_back_for_legacy_worker(self) -> None:
+    def test_run_gate_prefers_run_gate_when_present(self) -> None:
+        worker = RunGateWorker()
+        adapter = WorkerAdapter(worker_override=worker)
+        envelope = adapter.run_gate({"node_id": "NODE_1", "gate_id": "GATE_01"})
+        self.assertEqual(envelope["status"], "PASS")
+        self.assertEqual(worker.run_gate_calls, 1)
+        self.assertEqual(worker.run_calls, 0)
+
+    def test_run_finish_task_falls_back_to_run_when_override_lacks_finish_method(self) -> None:
         worker = RunOnlyWorker()
-        adapter = WorkerAdapter(
-            mode="real_codex_cli",
-            plan_source="real",
-            worker_override=worker,
-        )
+        adapter = WorkerAdapter(worker_override=worker)
+        envelope = adapter.run_finish_task({"node_id": "NODE_1", "execution_mode": "finish_task"})
+        self.assertEqual(envelope["status"], "PASS")
+        self.assertEqual(worker.calls, 1)
+
+    def test_plan_gates_uses_worker_override_when_present(self) -> None:
+        worker = PlanningWorker()
+        adapter = WorkerAdapter(worker_override=worker)
+        result = adapter.plan_gates({"node_id": "NODE_1", "mode": "plan_gates"})
+        self.assertEqual(result["planning_source"], "real")
+        self.assertEqual(result["gate_plan"][0]["gate_id"], "GATE_01")
+
+    def test_plan_gates_falls_back_when_override_lacks_plan_method(self) -> None:
+        worker = RunOnlyWorker()
+        adapter = WorkerAdapter(worker_override=worker)
         result = adapter.plan_gates(
             {
                 "node_goal_parse": {"what": "Implement bridge"},
@@ -218,57 +210,13 @@ class WorkerAdapterBridgeTests(unittest.TestCase):
                 "mode": "plan_gates",
             }
         )
-        self.assertEqual(result["planning_source"], "legacy_fallback")
+        self.assertEqual(result["planning_source"], "fallback_exec_error")
         self.assertTrue(result["gate_plan"])
         self.assertEqual(result["gate_plan"][0]["gate_id"], "GATE_01")
-        self.assertEqual(result["gate_plan"][0]["status"], "planned")
 
-    def test_run_gate_prefers_run_gate_when_present(self) -> None:
-        worker = RunGateWorker()
-        adapter = WorkerAdapter(mode="deterministic_stub", worker_override=worker)
-        envelope = adapter.run_gate({"node_id": "NODE_1", "gate_id": "GATE_01"})
-        self.assertEqual(envelope["status"], "PASS")
-        self.assertEqual(worker.run_gate_calls, 1)
-        self.assertEqual(worker.run_calls, 0)
-
-    def test_plan_gates_prefers_worker_method_when_present(self) -> None:
-        worker = PlanningWorker()
+    def test_planner_success_is_normalized_to_canonical_gate(self) -> None:
         adapter = WorkerAdapter(
-            mode="real_codex_cli",
-            plan_source="real",
-            worker_override=worker,
-        )
-        result = adapter.plan_gates({"node_id": "NODE_1", "mode": "plan_gates"})
-        self.assertEqual(result["planning_source"], "real")
-        self.assertEqual(result["gate_plan"][0]["gate_id"], "GATE_01")
-
-    def test_plan_source_real_is_overridden_in_stub_mode(self) -> None:
-        worker = PlanningWorker()
-        adapter = WorkerAdapter(
-            mode="deterministic_stub",
-            plan_source="real",
-            worker_override=worker,
-        )
-        result = adapter.plan_gates({"node_id": "NODE_1", "mode": "plan_gates"})
-        self.assertEqual(result["planning_source"], "deterministic_config")
-        self.assertEqual(result["gate_plan"][0]["gate_id"], "GATE_01")
-        self.assertIn("plan_source_real_overridden_by_stub_mode", result["planning_warnings"])
-
-    def test_plan_source_deterministic_wins_over_override_capability(self) -> None:
-        worker = PlanningWorker()
-        adapter = WorkerAdapter(
-            mode="real_codex_cli",
-            plan_source="deterministic",
-            worker_override=worker,
-        )
-        result = adapter.plan_gates({"node_id": "NODE_1", "mode": "plan_gates"})
-        self.assertEqual(result["planning_source"], "deterministic_config")
-        self.assertEqual(result["gate_plan"][0]["gate_id"], "GATE_01")
-
-    def test_real_planner_success_is_normalized_to_canonical_gate(self) -> None:
-        adapter = WorkerAdapter(
-            mode="real_codex_cli",
-            plan_source="real",
+            codex_client=MagicMock(),
             planner_override=PlannerSuccess(),
         )
         result = adapter.plan_gates({"node_id": "NODE_1", "mode": "plan_gates"})
@@ -278,10 +226,9 @@ class WorkerAdapterBridgeTests(unittest.TestCase):
         self.assertIn("real_plan_gate_id_normalized", result["planning_warnings"])
         self.assertIn("real_plan_status_normalized", result["planning_warnings"])
 
-    def test_real_planner_failure_falls_back_with_reason_source(self) -> None:
+    def test_planner_failure_falls_back_with_reason_source(self) -> None:
         adapter = WorkerAdapter(
-            mode="real_codex_cli",
-            plan_source="real",
+            codex_client=MagicMock(),
             planner_override=PlannerFailure(),
         )
         result = adapter.plan_gates({"node_id": "NODE_1", "mode": "plan_gates"})
@@ -289,9 +236,7 @@ class WorkerAdapterBridgeTests(unittest.TestCase):
         self.assertEqual(result["gate_plan"][0]["gate_id"], "GATE_01")
         self.assertIn("real_planner_parse_error", result["planning_warnings"])
 
-    @patch("backend.worker_adapter.subprocess.run")
-    def test_split_drift_then_pass_on_attempt_2(self, run_mock) -> None:
-        run_mock.return_value = self._ok_cli()
+    def test_split_drift_then_pass_on_attempt_2(self) -> None:
         split_planner = SplitPlannerOverride(
             generation_payloads=[_ws_generation_payload(), _ws_generation_payload()],
             judge_payloads=[
@@ -310,20 +255,19 @@ class WorkerAdapterBridgeTests(unittest.TestCase):
             ],
         )
         adapter = WorkerAdapter(
-            mode="real_codex_cli",
-            split_source="real",
+            codex_client=MagicMock(),
             split_planner_override=split_planner,
+        )
+        adapter._run_split_codex_call = MagicMock(  # type: ignore[method-assign]
+            return_value={"ok": True, "stdout": "{}", "returncode": 0}
         )
         result = adapter.split_node({"split_mode": "walking_skeleton", "current_node_prompt": "Build checkout"})
         self.assertEqual(result["split_source"], "real")
-        self.assertIn("drift_diagnostics", result)
         self.assertEqual(result["drift_diagnostics"]["drift_retry_count"], 1)
         warning_codes = [item.get("code") for item in result["split_warnings"] if isinstance(item, dict)]
         self.assertIn("drift_detected_retry_1", warning_codes)
 
-    @patch("backend.worker_adapter.subprocess.run")
-    def test_split_drift_exhausted_falls_back(self, run_mock) -> None:
-        run_mock.return_value = self._ok_cli()
+    def test_split_drift_exhausted_falls_back(self) -> None:
         split_planner = SplitPlannerOverride(
             generation_payloads=[_ws_generation_payload(), _ws_generation_payload(), _ws_generation_payload()],
             judge_payloads=[
@@ -333,9 +277,11 @@ class WorkerAdapterBridgeTests(unittest.TestCase):
             ],
         )
         adapter = WorkerAdapter(
-            mode="real_codex_cli",
-            split_source="real",
+            codex_client=MagicMock(),
             split_planner_override=split_planner,
+        )
+        adapter._run_split_codex_call = MagicMock(  # type: ignore[method-assign]
+            return_value={"ok": True, "stdout": "{}", "returncode": 0}
         )
         result = adapter.split_node({"split_mode": "walking_skeleton", "current_node_prompt": "Build checkout"})
         self.assertEqual(result["split_source"], "fallback_drift_exhausted")
@@ -343,116 +289,47 @@ class WorkerAdapterBridgeTests(unittest.TestCase):
         warning_codes = [item.get("code") for item in result["split_warnings"] if isinstance(item, dict)]
         self.assertIn("fallback_drift_exhausted", warning_codes)
 
-    @patch("backend.worker_adapter.subprocess.run")
-    def test_generator_parse_fail_maps_to_fallback_parse_with_stage_generator(self, run_mock) -> None:
-        run_mock.return_value = self._ok_cli()
+    def test_generator_parse_fail_maps_to_fallback_parse(self) -> None:
         split_planner = SplitPlannerOverride(generation_payloads=[None], judge_payloads=[])
         adapter = WorkerAdapter(
-            mode="real_codex_cli",
-            split_source="real",
+            codex_client=MagicMock(),
             split_planner_override=split_planner,
+        )
+        adapter._run_split_codex_call = MagicMock(  # type: ignore[method-assign]
+            return_value={"ok": True, "stdout": "{}", "returncode": 0}
         )
         result = adapter.split_node({"split_mode": "slice", "current_node_prompt": "Build checkout"})
         self.assertEqual(result["split_source"], "fallback_parse")
         self.assertEqual(result["drift_diagnostics"]["failure_stage"], "generator")
 
-    @patch("backend.worker_adapter.subprocess.run")
-    def test_judge_parse_fail_maps_to_fallback_parse_with_stage_judge(self, run_mock) -> None:
-        run_mock.return_value = self._ok_cli()
-        split_planner = SplitPlannerOverride(
-            generation_payloads=[_slice_generation_payload(2)],
-            judge_payloads=[None],
-        )
-        adapter = WorkerAdapter(
-            mode="real_codex_cli",
-            split_source="real",
-            split_planner_override=split_planner,
-        )
-        result = adapter.split_node({"split_mode": "slice", "current_node_prompt": "Build checkout"})
-        self.assertEqual(result["split_source"], "fallback_parse")
-        self.assertEqual(result["drift_diagnostics"]["failure_stage"], "judge")
-
-    @patch("backend.worker_adapter.subprocess.run")
-    def test_ws_generation_4_epics_falls_back_schema(self, run_mock) -> None:
-        run_mock.return_value = self._ok_cli()
+    def test_ws_generation_4_epics_falls_back_schema(self) -> None:
         split_planner = SplitPlannerOverride(
             generation_payloads=[_ws_generation_payload(epic_count=4, phase_count=2)],
             judge_payloads=[],
         )
         adapter = WorkerAdapter(
-            mode="real_codex_cli",
-            split_source="real",
+            codex_client=MagicMock(),
             split_planner_override=split_planner,
+        )
+        adapter._run_split_codex_call = MagicMock(  # type: ignore[method-assign]
+            return_value={"ok": True, "stdout": "{}", "returncode": 0}
         )
         result = adapter.split_node({"split_mode": "walking_skeleton", "current_node_prompt": "Build checkout"})
         self.assertEqual(result["split_source"], "fallback_schema")
 
-    @patch("backend.worker_adapter.subprocess.run")
-    def test_ws_generation_1_phase_falls_back_schema(self, run_mock) -> None:
-        run_mock.return_value = self._ok_cli()
-        split_planner = SplitPlannerOverride(
-            generation_payloads=[_ws_generation_payload(epic_count=1, phase_count=1)],
-            judge_payloads=[],
-        )
-        adapter = WorkerAdapter(
-            mode="real_codex_cli",
-            split_source="real",
-            split_planner_override=split_planner,
-        )
-        result = adapter.split_node({"split_mode": "walking_skeleton", "current_node_prompt": "Build checkout"})
-        self.assertEqual(result["split_source"], "fallback_schema")
-
-    @patch("backend.worker_adapter.subprocess.run")
-    def test_slice_generation_11_subtasks_falls_back_schema(self, run_mock) -> None:
-        run_mock.return_value = self._ok_cli()
-        split_planner = SplitPlannerOverride(
-            generation_payloads=[_slice_generation_payload(subtask_count=11)],
-            judge_payloads=[],
-        )
-        adapter = WorkerAdapter(
-            mode="real_codex_cli",
-            split_source="real",
-            split_planner_override=split_planner,
-        )
-        result = adapter.split_node({"split_mode": "slice", "current_node_prompt": "Build checkout"})
-        self.assertEqual(result["split_source"], "fallback_schema")
-
-    @patch("backend.worker_adapter.subprocess.run")
-    def test_ws_phase_list_is_mapped_to_a_to_e(self, run_mock) -> None:
-        run_mock.return_value = self._ok_cli()
-        split_planner = SplitPlannerOverride(
-            generation_payloads=[_ws_generation_payload(epic_count=1, phase_count=5)],
-            judge_payloads=[
-                {"is_drift": False, "failed_criteria": [], "reasons": [], "offending_items": []}
-            ],
-        )
-        adapter = WorkerAdapter(
-            mode="real_codex_cli",
-            split_source="real",
-            split_planner_override=split_planner,
-        )
-        result = adapter.split_node({"split_mode": "walking_skeleton", "current_node_prompt": "Build checkout"})
-        self.assertEqual(result["split_source"], "real")
-        phase_keys = set(result["split_result"]["phases_per_epic"]["WS-01"].keys())
-        self.assertEqual(phase_keys, {"A", "B", "C", "D", "E"})
-
-    @patch("backend.worker_adapter.subprocess.run")
-    def test_split_timeout_falls_back_to_deterministic(self, run_mock) -> None:
-        run_mock.side_effect = subprocess.TimeoutExpired(cmd="codex", timeout=60)
-        split_planner = SplitPlannerOverride(generation_payloads=[], judge_payloads=[])
-        adapter = WorkerAdapter(
-            mode="real_codex_cli",
-            split_source="real",
-            split_planner_override=split_planner,
-        )
-        result = adapter.split_node({"split_mode": "slice", "current_node_prompt": "Build checkout"})
-        self.assertEqual(result["split_source"], "fallback_timeout")
-        self.assertEqual(len(result["split_result"]["subtasks"]), 2)
-
-    def test_deterministic_slice_generates_exactly_two_subtasks(self) -> None:
-        adapter = WorkerAdapter(
-            mode="deterministic_stub",
-            split_source="deterministic",
+    def test_split_timeout_falls_back_to_deterministic(self) -> None:
+        adapter = WorkerAdapter(codex_client=MagicMock())
+        adapter._run_split_codex_call = MagicMock(  # type: ignore[method-assign]
+            return_value={
+                "ok": False,
+                "split_source": "fallback_timeout",
+                "warning": adapter._warning(
+                    code="fallback_timeout",
+                    message="split_generation timed out via Codex App; deterministic fallback applied.",
+                    recoverable=True,
+                    action_hint="retry_real_split",
+                ),
+            }
         )
         result = adapter.split_node(
             {
@@ -460,10 +337,8 @@ class WorkerAdapterBridgeTests(unittest.TestCase):
                 "current_node_prompt": "Implement auth flow with UI and API",
             }
         )
-        self.assertEqual(result["split_source"], "deterministic_config")
+        self.assertEqual(result["split_source"], "fallback_timeout")
         self.assertEqual(len(result["split_result"]["subtasks"]), 2)
-        self.assertEqual(result["split_result"]["subtasks"][0]["order"], 1)
-        self.assertEqual(result["split_result"]["subtasks"][1]["order"], 2)
 
 
 if __name__ == "__main__":

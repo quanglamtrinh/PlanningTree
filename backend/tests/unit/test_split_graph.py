@@ -76,12 +76,10 @@ def _make_adapter(
     split_planner_override: Any = None,
     codex_client: Any = None,
 ) -> Any:
-    """Build a real WorkerAdapter in real split mode with injectable planner."""
+    """Build a real WorkerAdapter with injectable planner and Codex client."""
     from backend.worker_adapter import WorkerAdapter
 
     return WorkerAdapter(
-        mode="real_codex_cli",
-        split_source="real",
         split_planner_override=split_planner_override,
         codex_client=codex_client,
         checkpointer=None,
@@ -470,7 +468,7 @@ class TestRunSplitViaClientThreadId(unittest.TestCase):
         from backend.worker_adapter import WorkerAdapter
 
         mock_client = MagicMock()
-        return WorkerAdapter(mode="codex_app", codex_client=mock_client), mock_client
+        return WorkerAdapter(codex_client=mock_client), mock_client
 
     def test_run_split_via_client_forwards_thread_id(self) -> None:
         adapter, mock_client = self._make_codex_adapter()

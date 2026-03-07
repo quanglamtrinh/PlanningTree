@@ -31,6 +31,31 @@ class RealSplitPlanner:
         self.slice_soft_cap = max(1, int(slice_soft_cap))
         self.hard_limit = max(2, int(hard_limit))
 
+    def _coerce_bool(self, value: Any) -> bool | None:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in {"true", "1", "yes"}:
+                return True
+            if normalized in {"false", "0", "no"}:
+                return False
+            return None
+        if isinstance(value, (int, float)):
+            if value == 1:
+                return True
+            if value == 0:
+                return False
+        return None
+
+    def _normalize_string_list(self, value: Any) -> list[str]:
+        if isinstance(value, str):
+            stripped = value.strip()
+            return [stripped] if stripped else []
+        if not isinstance(value, list):
+            return []
+        return [item.strip() for item in value if isinstance(item, str) and item.strip()]
+
     def _safe_feedback(self, retry_feedback: dict[str, Any] | None) -> dict[str, Any]:
         feedback = retry_feedback or {}
         failed = feedback.get("failed_criteria", [])
@@ -364,23 +389,14 @@ class RealSplitPlanner:
         payload = extract_first_json_object(raw_text or "")
         if not isinstance(payload, dict):
             return None
+        is_drift = self._coerce_bool(payload.get("is_drift"))
+        if is_drift is None:
+            return None
         normalized = {
-            "is_drift": bool(payload.get("is_drift", False)),
-            "failed_criteria": [
-                item.strip()
-                for item in payload.get("failed_criteria", [])
-                if isinstance(item, str) and item.strip()
-            ],
-            "reasons": [
-                item.strip()
-                for item in payload.get("reasons", [])
-                if isinstance(item, str) and item.strip()
-            ],
-            "offending_items": [
-                item.strip()
-                for item in payload.get("offending_items", [])
-                if isinstance(item, str) and item.strip()
-            ],
+            "is_drift": is_drift,
+            "failed_criteria": self._normalize_string_list(payload.get("failed_criteria")),
+            "reasons": self._normalize_string_list(payload.get("reasons")),
+            "offending_items": self._normalize_string_list(payload.get("offending_items")),
         }
         return normalized
 

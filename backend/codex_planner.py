@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from typing import TYPE_CHECKING, Any
 
 from .codex_app_client import CodexTransportError
@@ -11,14 +10,12 @@ if TYPE_CHECKING:
     from .codex_app_client import CodexAppClient
 
 
-class RealCodexPlanner:
+class CodexPlanner:
     def __init__(
         self,
-        codex_cmd: str = "codex",
         timeout_sec: int = 60,
         codex_client: CodexAppClient | None = None,
     ) -> None:
-        self.codex_cmd = codex_cmd
         self.timeout_sec = max(1, int(timeout_sec))
         self._client = codex_client
 
@@ -104,26 +101,16 @@ class RealCodexPlanner:
         }
 
     def _call_codex(self, prompt: str) -> tuple[str, int]:
-        """Run prompt via client or subprocess. Returns (stdout, returncode)."""
-        if self._client is not None:
-            response = self._client.send_prompt(
-                prompt, timeout_sec=self.timeout_sec
-            )
-            return response["stdout"], 0
-        result = subprocess.run(
-            [self.codex_cmd, "exec", prompt],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=self.timeout_sec,
-        )
-        return result.stdout or "", result.returncode
+        if self._client is None:
+            raise CodexTransportError("Codex App client is not configured", "client_missing")
+        response = self._client.send_prompt(prompt, timeout_sec=self.timeout_sec)
+        return response["stdout"], 0
 
     def plan(self, task_context: dict[str, Any]) -> dict[str, Any]:
         prompt = self._build_plan_prompt(task_context)
         try:
             stdout, returncode = self._call_codex(prompt)
-        except (FileNotFoundError, subprocess.TimeoutExpired, CodexTransportError):
+        except CodexTransportError:
             return {
                 "ok": False,
                 "planning_source": "fallback_exec_error",
@@ -162,4 +149,3 @@ class RealCodexPlanner:
             "planning_warnings": warnings,
             "gate_plan": sanitized["gate_plan"],
         }
-

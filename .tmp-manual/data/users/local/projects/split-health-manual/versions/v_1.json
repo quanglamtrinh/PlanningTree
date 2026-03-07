@@ -1,0 +1,485 @@
+{
+  "schema_version": "1",
+  "snapshot_version": 2,
+  "last_audit_seq": 5,
+  "project": {
+    "id": "proj_6ce50655a8",
+    "name": "Split Health Manual",
+    "workspace_root": "C:\\Users\\Thong\\PlanningTree\\PlanningTreeCodex\\.tmp-manual\\ws\\split-health-manual",
+    "workspace_base_root": "C:\\Users\\Thong\\PlanningTree\\PlanningTreeCodex\\.tmp-manual\\ws",
+    "created_at": "2026-03-06T22:55:26.645893+00:00",
+    "why": ""
+  },
+  "persistent_layer": {
+    "original_intent": "Build checkout system",
+    "root_prompt": "Build checkout system",
+    "root_context": {
+      "why": "manual verification"
+    },
+    "master_contract": null,
+    "decisions": [],
+    "adrs": [],
+    "open_questions": [],
+    "node_summaries": []
+  },
+  "working_layer": {
+    "recent_facts": [],
+    "active_assumptions": [],
+    "current_scope_fence": {
+      "allowed_paths": [
+        "C:\\Users\\Thong\\PlanningTree\\PlanningTreeCodex\\.tmp-manual\\ws\\split-health-manual"
+      ],
+      "forbidden_paths": []
+    },
+    "sibling_contract_snapshots": [
+      {
+        "parent_node_id": "NODE_ROOT",
+        "sibling_node_id": "NODE_040829e56d",
+        "sibling_status": "draft",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 1,
+        "captured_audit_seq": 0,
+        "captured_at": "2026-03-06T22:55:29.129684+00:00"
+      },
+      {
+        "parent_node_id": "NODE_ROOT",
+        "sibling_node_id": "NODE_9f0dd75d80",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 1,
+        "captured_audit_seq": 0,
+        "captured_at": "2026-03-06T22:55:29.129713+00:00"
+      },
+      {
+        "parent_node_id": "NODE_040829e56d",
+        "sibling_node_id": "NODE_7622aa320f",
+        "sibling_status": "draft",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 1,
+        "captured_audit_seq": 0,
+        "captured_at": "2026-03-06T22:55:29.129725+00:00"
+      },
+      {
+        "parent_node_id": "NODE_040829e56d",
+        "sibling_node_id": "NODE_c374735c23",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 1,
+        "captured_audit_seq": 0,
+        "captured_at": "2026-03-06T22:55:29.129733+00:00"
+      },
+      {
+        "parent_node_id": "NODE_040829e56d",
+        "sibling_node_id": "NODE_cf02a0aab1",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 1,
+        "captured_audit_seq": 0,
+        "captured_at": "2026-03-06T22:55:29.129740+00:00"
+      },
+      {
+        "parent_node_id": "NODE_9f0dd75d80",
+        "sibling_node_id": "NODE_90933a25ab",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 1,
+        "captured_audit_seq": 0,
+        "captured_at": "2026-03-06T22:55:29.129748+00:00"
+      },
+      {
+        "parent_node_id": "NODE_9f0dd75d80",
+        "sibling_node_id": "NODE_a7a4c7f827",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 1,
+        "captured_audit_seq": 0,
+        "captured_at": "2026-03-06T22:55:29.129756+00:00"
+      },
+      {
+        "parent_node_id": "NODE_9f0dd75d80",
+        "sibling_node_id": "NODE_667d681a05",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 1,
+        "captured_audit_seq": 0,
+        "captured_at": "2026-03-06T22:55:29.129763+00:00"
+      }
+    ],
+    "pending_plan_reconfirmations": [],
+    "deferred_replan_nodes": []
+  },
+  "tree_state": {
+    "node_registry": [
+      {
+        "id": "NODE_ROOT",
+        "type": "task",
+        "status": "draft",
+        "parent_id": null,
+        "children_ids": [
+          "NODE_040829e56d",
+          "NODE_9f0dd75d80"
+        ],
+        "transition_type": "DEEPEN",
+        "planning_mode": "walking_skeleton",
+        "depth": 0,
+        "prompt": "Build checkout system",
+        "goal_parse": {
+          "what": "Build checkout system",
+          "why": ""
+        },
+        "references": [],
+        "gate_plan": [],
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 2,
+        "split_metadata": {
+          "mode": "walking_skeleton",
+          "split_source": "real",
+          "split_result": {
+            "simplified_scope": "Minimal end-to-end workflow",
+            "epics": [
+              {
+                "epic_id": "WS-01",
+                "title": "Core journey",
+                "prompt": "Core user journey"
+              },
+              {
+                "epic_id": "WS-02",
+                "title": "Secondary journey",
+                "prompt": "Secondary user journey"
+              }
+            ],
+            "phases_per_epic": {
+              "WS-01": {
+                "A": {
+                  "prompt": "Fake core journey",
+                  "definition_of_done": "Stub path works"
+                },
+                "B": {
+                  "prompt": "Connect core journey",
+                  "definition_of_done": "Real wiring works"
+                },
+                "C": {
+                  "prompt": "Harden core journey",
+                  "definition_of_done": "Errors handled"
+                }
+              },
+              "WS-02": {
+                "A": {
+                  "prompt": "Fake secondary journey",
+                  "definition_of_done": "Stub path works"
+                },
+                "B": {
+                  "prompt": "Connect secondary journey",
+                  "definition_of_done": "Real wiring works"
+                },
+                "C": {
+                  "prompt": "Harden secondary journey",
+                  "definition_of_done": "Errors handled"
+                }
+              }
+            },
+            "what_this_proves": "The product can be built in staged vertical slices.",
+            "explicitly_not_in_skeleton": []
+          },
+          "split_warnings": [],
+          "drift_diagnostics": {
+            "total_attempts": 1,
+            "drift_retry_count": 0,
+            "last_failed_criteria": [],
+            "last_drift_reasons": [],
+            "parent_chain_depth": 0,
+            "parent_chain_truncated": false,
+            "failure_stage": null,
+            "thread_id": "thread_2",
+            "elapsed_ms": 15.914600022369996
+          },
+          "created_node_ids": [
+            "NODE_040829e56d",
+            "NODE_7622aa320f",
+            "NODE_c374735c23",
+            "NODE_cf02a0aab1",
+            "NODE_9f0dd75d80",
+            "NODE_90933a25ab",
+            "NODE_a7a4c7f827",
+            "NODE_667d681a05"
+          ],
+          "superseded_node_ids": []
+        },
+        "hierarchical_number": "",
+        "short_title": "Root",
+        "node_summary_ref": null
+      },
+      {
+        "id": "NODE_040829e56d",
+        "type": "epic",
+        "status": "draft",
+        "parent_id": "NODE_ROOT",
+        "children_ids": [
+          "NODE_7622aa320f",
+          "NODE_c374735c23",
+          "NODE_cf02a0aab1"
+        ],
+        "transition_type": "NEW_SCOPE",
+        "planning_mode": null,
+        "depth": 1,
+        "prompt": "Core user journey",
+        "goal_parse": {
+          "what": "Core user journey",
+          "why": "Walking Skeleton epic Core journey"
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-01",
+            "phase": null
+          }
+        },
+        "hierarchical_number": "1",
+        "short_title": "Core user journey"
+      },
+      {
+        "id": "NODE_7622aa320f",
+        "type": "phase",
+        "status": "draft",
+        "parent_id": "NODE_040829e56d",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Fake core journey",
+        "goal_parse": {
+          "what": "Fake core journey",
+          "why": "Walking Skeleton phase A",
+          "acceptance_criteria": [
+            "Stub path works"
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-01",
+            "phase": "A"
+          }
+        },
+        "hierarchical_number": "1.A",
+        "short_title": "Fake/Walk"
+      },
+      {
+        "id": "NODE_c374735c23",
+        "type": "phase",
+        "status": "locked",
+        "parent_id": "NODE_040829e56d",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Connect core journey",
+        "goal_parse": {
+          "what": "Connect core journey",
+          "why": "Walking Skeleton phase B",
+          "acceptance_criteria": [
+            "Real wiring works"
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-01",
+            "phase": "B"
+          }
+        },
+        "hierarchical_number": "1.B",
+        "short_title": "Real/Connect"
+      },
+      {
+        "id": "NODE_cf02a0aab1",
+        "type": "phase",
+        "status": "locked",
+        "parent_id": "NODE_040829e56d",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Harden core journey",
+        "goal_parse": {
+          "what": "Harden core journey",
+          "why": "Walking Skeleton phase C",
+          "acceptance_criteria": [
+            "Errors handled"
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-01",
+            "phase": "C"
+          }
+        },
+        "hierarchical_number": "1.C",
+        "short_title": "Harden"
+      },
+      {
+        "id": "NODE_9f0dd75d80",
+        "type": "epic",
+        "status": "locked",
+        "parent_id": "NODE_ROOT",
+        "children_ids": [
+          "NODE_90933a25ab",
+          "NODE_a7a4c7f827",
+          "NODE_667d681a05"
+        ],
+        "transition_type": "NEW_SCOPE",
+        "planning_mode": null,
+        "depth": 1,
+        "prompt": "Secondary user journey",
+        "goal_parse": {
+          "what": "Secondary user journey",
+          "why": "Walking Skeleton epic Secondary journey"
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-02",
+            "phase": null
+          }
+        },
+        "hierarchical_number": "2",
+        "short_title": "Secondary user journey"
+      },
+      {
+        "id": "NODE_90933a25ab",
+        "type": "phase",
+        "status": "locked",
+        "parent_id": "NODE_9f0dd75d80",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Fake secondary journey",
+        "goal_parse": {
+          "what": "Fake secondary journey",
+          "why": "Walking Skeleton phase A",
+          "acceptance_criteria": [
+            "Stub path works"
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-02",
+            "phase": "A"
+          }
+        },
+        "hierarchical_number": "2.A",
+        "short_title": "Fake/Walk"
+      },
+      {
+        "id": "NODE_a7a4c7f827",
+        "type": "phase",
+        "status": "locked",
+        "parent_id": "NODE_9f0dd75d80",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Connect secondary journey",
+        "goal_parse": {
+          "what": "Connect secondary journey",
+          "why": "Walking Skeleton phase B",
+          "acceptance_criteria": [
+            "Real wiring works"
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-02",
+            "phase": "B"
+          }
+        },
+        "hierarchical_number": "2.B",
+        "short_title": "Real/Connect"
+      },
+      {
+        "id": "NODE_667d681a05",
+        "type": "phase",
+        "status": "locked",
+        "parent_id": "NODE_9f0dd75d80",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Harden secondary journey",
+        "goal_parse": {
+          "what": "Harden secondary journey",
+          "why": "Walking Skeleton phase C",
+          "acceptance_criteria": [
+            "Errors handled"
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-02",
+            "phase": "C"
+          }
+        },
+        "hierarchical_number": "2.C",
+        "short_title": "Harden"
+      }
+    ],
+    "current_node_id": "NODE_ROOT",
+    "current_gate_id": null
+  },
+  "gate_runs": [],
+  "updated_at": "2026-03-06T22:55:29.177726+00:00"
+}

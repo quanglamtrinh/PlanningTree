@@ -7,6 +7,7 @@ const frontendRoot = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(frontendRoot, "..");
 const runId = `run-${Date.now()}-${process.pid}`;
 const dataRoot = path.join(repoRoot, ".e2e-data", runId);
+const fakeCodexCmd = path.join(repoRoot, "backend", "tests", "support", "fake_codex_app_server.py");
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -26,9 +27,9 @@ export default defineConfig({
       reuseExistingServer: false,
       env: {
         ...process.env,
-        PLANNINGTREE_WORKER_MODE: "deterministic_stub",
         PLANNINGTREE_INTERPRETER_MODE: "stub",
-        PLANNINGTREE_DATA_ROOT: dataRoot
+        PLANNINGTREE_DATA_ROOT: dataRoot,
+        PLANNINGTREE_CODEX_CMD: fakeCodexCmd
       }
     },
     {

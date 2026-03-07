@@ -150,6 +150,18 @@ export const api = {
       }
     });
   },
+  finishNode(
+    projectId: string,
+    nodeId: string,
+    promptOverride?: string
+  ): Promise<Record<string, unknown>> {
+    return jsonFetch(`/v1/projects/${projectId}/nodes/${nodeId}/finish`, {
+      method: "POST",
+      body: JSON.stringify({
+        ...(promptOverride !== undefined ? { prompt_override: promptOverride } : {})
+      })
+    });
+  },
   closeNode(projectId: string, nodeId: string): Promise<Record<string, unknown>> {
     return jsonFetch(`/v1/projects/${projectId}/nodes/${nodeId}/close`, {
       method: "POST",

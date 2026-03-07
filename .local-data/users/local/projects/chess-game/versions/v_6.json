@@ -1,0 +1,67 @@
+{
+  "schema_version": "1",
+  "snapshot_version": 7,
+  "last_audit_seq": 14,
+  "project": {
+    "id": "proj_cc791e3d25",
+    "name": "chess game",
+    "workspace_root": "C:\\Users\\Thong\\PlanningTree\\PlanningTreeCodex",
+    "created_at": "2026-03-06T18:35:52.847146+00:00",
+    "why": ""
+  },
+  "persistent_layer": {
+    "original_intent": "chess game",
+    "root_prompt": "chess game",
+    "root_context": {},
+    "master_contract": null,
+    "decisions": [],
+    "adrs": [],
+    "open_questions": [],
+    "node_summaries": []
+  },
+  "working_layer": {
+    "recent_facts": [],
+    "active_assumptions": [],
+    "current_scope_fence": {
+      "allowed_paths": [
+        "C:\\Users\\Thong\\PlanningTree\\PlanningTreeCodex"
+      ],
+      "forbidden_paths": []
+    },
+    "sibling_contract_snapshots": [],
+    "pending_plan_reconfirmations": [],
+    "deferred_replan_nodes": []
+  },
+  "tree_state": {
+    "node_registry": [
+      {
+        "id": "NODE_ROOT",
+        "type": "task",
+        "status": "draft",
+        "parent_id": null,
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 0,
+        "prompt": "chess game",
+        "goal_parse": {
+          "what": "chess game",
+          "why": ""
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": null,
+        "hierarchical_number": "",
+        "short_title": "Root"
+      }
+    ],
+    "current_node_id": "NODE_ROOT",
+    "current_gate_id": null
+  },
+  "gate_runs": [],
+  "updated_at": "2026-03-06T23:09:41.966810+00:00"
+}

@@ -2,9 +2,7 @@ param(
     [string]$BackendHost = "127.0.0.1",
     [int]$BackendPort = 8000,
     [int]$FrontendPort = 5173,
-    [string]$WorkerMode = "real_codex_cli",
     [string]$InterpreterMode = "stub",
-    [string]$SplitSource = "real",
     [string]$CodexCmd = "",
     [string]$DataRoot = ""
 )
@@ -26,12 +24,8 @@ $backendArgs = @(
     $BackendHost,
     "-Port",
     "$BackendPort",
-    "-WorkerMode",
-    $WorkerMode,
     "-InterpreterMode",
-    $InterpreterMode,
-    "-SplitSource",
-    $SplitSource
+    $InterpreterMode
 )
 
 if (-not [string]::IsNullOrWhiteSpace($DataRoot)) {
@@ -57,4 +51,4 @@ $frontendArgs = @(
 
 Start-Process powershell -ArgumentList $frontendArgs
 
-Write-Host "Started backend and frontend in separate terminals (worker_mode=$WorkerMode split_source=$SplitSource)."
+Write-Host "Started backend and frontend in separate terminals."

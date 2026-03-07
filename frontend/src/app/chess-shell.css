@@ -1,0 +1,426 @@
+@import url("https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Space+Grotesk:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap");
+
+:root {
+  --page-bg: #f7efe1;
+  --page-ink: #1f1a16;
+  --muted-ink: #66594a;
+  --panel-bg: rgba(255, 251, 245, 0.88);
+  --panel-border: rgba(87, 60, 25, 0.16);
+  --panel-shadow: 0 24px 60px rgba(59, 38, 18, 0.14);
+  --accent: #996122;
+  --accent-strong: #6f4310;
+  --accent-soft: rgba(153, 97, 34, 0.12);
+  --board-frame: #20160f;
+  --board-shadow: 0 18px 45px rgba(32, 22, 15, 0.24);
+  --board-light: #f3dfbb;
+  --board-dark: #84603a;
+  --board-light-ink: #2a2118;
+  --board-dark-ink: #f9edd5;
+  --piece-white-bg: #fffaf0;
+  --piece-white-ink: #1c1712;
+  --piece-black-bg: #2a2118;
+  --piece-black-ink: #f8ecd4;
+  --line-soft: rgba(87, 60, 25, 0.14);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: "Space Grotesk", "Segoe UI", sans-serif;
+  color: var(--page-ink);
+  background:
+    radial-gradient(circle at top left, rgba(153, 97, 34, 0.22), transparent 38%),
+    radial-gradient(circle at bottom right, rgba(104, 59, 17, 0.12), transparent 32%),
+    linear-gradient(160deg, #fbf5ea 0%, #f0e1c8 48%, #e8d3af 100%);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+.chess-shell {
+  position: relative;
+  min-height: 100vh;
+  overflow: hidden;
+}
+
+.chess-shell__backdrop {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(130deg, rgba(255, 255, 255, 0.34), transparent 40%),
+    repeating-linear-gradient(
+      135deg,
+      rgba(123, 67, 16, 0.05) 0,
+      rgba(123, 67, 16, 0.05) 18px,
+      transparent 18px,
+      transparent 36px
+    );
+  pointer-events: none;
+}
+
+.chess-shell__frame {
+  position: relative;
+  z-index: 1;
+  width: min(1240px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 32px 0 40px;
+  animation: shell-enter 420ms ease-out;
+}
+
+.chess-shell__hero {
+  margin-bottom: 24px;
+  padding: 20px 24px;
+  border: 1px solid var(--panel-border);
+  border-radius: 28px;
+  background: linear-gradient(180deg, rgba(255, 251, 245, 0.92), rgba(247, 239, 225, 0.84));
+  box-shadow: var(--panel-shadow);
+  backdrop-filter: blur(10px);
+}
+
+.chess-shell__eyebrow,
+.card-heading__eyebrow {
+  margin: 0 0 8px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent-strong);
+}
+
+.chess-shell__hero h1,
+.card-heading h2 {
+  margin: 0;
+  font-family: "Fraunces", Georgia, serif;
+  letter-spacing: -0.04em;
+}
+
+.chess-shell__hero h1 {
+  font-size: clamp(2.4rem, 4vw, 4.6rem);
+  line-height: 0.95;
+}
+
+.chess-shell__intro {
+  max-width: 58rem;
+  margin: 14px 0 0;
+  font-size: 1rem;
+  line-height: 1.65;
+  color: var(--muted-ink);
+}
+
+.chess-shell__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 280px) minmax(0, 1fr) minmax(0, 320px);
+  gap: 18px;
+  align-items: start;
+}
+
+.status-card,
+.board-card,
+.rail-card {
+  border: 1px solid var(--panel-border);
+  border-radius: 28px;
+  background: var(--panel-bg);
+  box-shadow: var(--panel-shadow);
+  backdrop-filter: blur(12px);
+}
+
+.status-card,
+.rail-card {
+  padding: 22px;
+}
+
+.board-card {
+  padding: 18px;
+}
+
+.card-heading {
+  display: grid;
+  gap: 6px;
+}
+
+.card-heading h2 {
+  font-size: 1.6rem;
+  line-height: 1.05;
+}
+
+.board-card__heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.board-card__meta {
+  color: var(--muted-ink);
+  font-size: 0.82rem;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+
+.status-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 20px 0 16px;
+}
+
+.status-grid__item {
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(153, 97, 34, 0.12), rgba(255, 255, 255, 0.56));
+  border: 1px solid var(--line-soft);
+}
+
+.status-grid__item dt {
+  margin: 0 0 6px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted-ink);
+}
+
+.status-grid__item dd {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.status-card__note {
+  margin: 0;
+  line-height: 1.65;
+  color: var(--muted-ink);
+}
+
+.board-frame {
+  padding: 14px;
+  border-radius: 26px;
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0)),
+    var(--board-frame);
+  box-shadow: var(--board-shadow);
+}
+
+.board-surface {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  width: min(100%, 720px);
+  margin: 0 auto;
+  aspect-ratio: 1;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.board-square {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+}
+
+.board-square--light {
+  background: var(--board-light);
+  color: var(--board-light-ink);
+}
+
+.board-square--dark {
+  background: var(--board-dark);
+  color: var(--board-dark-ink);
+}
+
+.board-square__rank,
+.board-square__file {
+  position: absolute;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: clamp(0.62rem, 1vw, 0.8rem);
+  font-weight: 600;
+  opacity: 0.8;
+}
+
+.board-square__rank {
+  top: 8px;
+  left: 8px;
+}
+
+.board-square__file {
+  right: 8px;
+  bottom: 8px;
+}
+
+.piece-token {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: min(66%, 54px);
+  aspect-ratio: 1;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  font-family: "Fraunces", Georgia, serif;
+  font-size: clamp(1.05rem, 2vw, 1.45rem);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  box-shadow: 0 8px 16px rgba(16, 12, 8, 0.16);
+}
+
+.piece-token--white {
+  background: var(--piece-white-bg);
+  color: var(--piece-white-ink);
+}
+
+.piece-token--black {
+  background: var(--piece-black-bg);
+  color: var(--piece-black-ink);
+}
+
+.side-rail {
+  display: grid;
+  gap: 18px;
+}
+
+.capture-list {
+  display: grid;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.capture-list__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  border: 1px solid var(--line-soft);
+  background: rgba(255, 255, 255, 0.52);
+}
+
+.capture-list__side {
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--muted-ink);
+}
+
+.capture-list__detail {
+  font-size: 0.96rem;
+  font-weight: 500;
+}
+
+.move-list {
+  display: grid;
+  gap: 10px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.move-list__item {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  align-items: start;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.56), rgba(153, 97, 34, 0.08));
+  border: 1px solid var(--line-soft);
+  line-height: 1.55;
+}
+
+.move-list__turn {
+  font-family: "IBM Plex Mono", monospace;
+  font-weight: 600;
+  color: var(--accent-strong);
+}
+
+@keyframes shell-enter {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 1160px) {
+  .chess-shell__layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .status-card {
+    order: 1;
+  }
+
+  .board-card {
+    order: 2;
+  }
+
+  .side-rail {
+    order: 3;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .chess-shell__frame {
+    width: min(100%, calc(100% - 20px));
+    padding: 20px 0 24px;
+  }
+
+  .chess-shell__hero,
+  .status-card,
+  .rail-card,
+  .board-card {
+    padding-left: 18px;
+    padding-right: 18px;
+    border-radius: 22px;
+  }
+
+  .board-frame {
+    padding: 10px;
+    border-radius: 20px;
+  }
+
+  .board-card__heading {
+    align-items: start;
+    flex-direction: column;
+  }
+
+  .status-grid,
+  .side-rail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 520px) {
+  .board-square__rank,
+  .board-square__file {
+    font-size: 0.6rem;
+  }
+
+  .piece-token {
+    width: min(72%, 42px);
+  }
+}

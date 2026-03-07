@@ -14,7 +14,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertNotIn("from fastapi", content)
         self.assertNotIn("langgraph", content)
 
+    def test_production_backend_has_no_codex_exec_legacy_path(self) -> None:
+        backend_root = Path(__file__).resolve().parents[2]
+        for path in backend_root.rglob("*.py"):
+            if "tests" in path.parts:
+                continue
+            content = path.read_text(encoding="utf-8").lower()
+            self.assertNotIn("codex exec", content)
+            self.assertNotIn("real_codex_cli", content)
+            self.assertNotIn("deterministic_stub", content)
+
 
 if __name__ == "__main__":
     unittest.main()
-

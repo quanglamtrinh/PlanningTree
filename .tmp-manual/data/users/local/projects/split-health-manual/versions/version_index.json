@@ -1,0 +1,25 @@
+{
+  "active_version_id": "v_1",
+  "versions": [
+    {
+      "version_id": "v_0",
+      "parent_version_id": null,
+      "snapshot_version": 1,
+      "trigger": "project_created",
+      "trigger_node_id": "NODE_ROOT",
+      "label": "Project initialized",
+      "created_at": "2026-03-06T22:55:26.692838+00:00",
+      "is_active": false
+    },
+    {
+      "version_id": "v_1",
+      "parent_version_id": "v_0",
+      "snapshot_version": 2,
+      "trigger": "split_node",
+      "trigger_node_id": "NODE_ROOT",
+      "label": "Split Root (walking_skeleton)",
+      "created_at": "2026-03-06T22:55:29.245921+00:00",
+      "is_active": true
+    }
+  ]
+}

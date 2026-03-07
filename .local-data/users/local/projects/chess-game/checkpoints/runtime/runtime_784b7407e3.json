@@ -1,0 +1,15 @@
+{
+  "checkpoint_id": "runtime_784b7407e3",
+  "created_at": "2026-03-06T23:20:42.139069+00:00",
+  "payload": {
+    "action": "finish_node:done",
+    "payload": {
+      "node_id": "NODE_cfc4089c64",
+      "gate_id": null,
+      "run_id": "run_4eaf5a00fe",
+      "gate_status": "BLOCKED",
+      "closed": false,
+      "next_node_id": null
+    }
+  }
+}

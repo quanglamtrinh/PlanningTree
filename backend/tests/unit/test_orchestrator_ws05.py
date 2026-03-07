@@ -7,7 +7,25 @@ from pathlib import Path
 from backend.interpreter import Interpreter
 from backend.orchestrator import Orchestrator
 from backend.storage import Storage
-from backend.worker_adapter import WorkerAdapter
+
+
+class PassWorker:
+    def run(self, task_context: dict) -> dict:
+        return {
+            "status": "PASS",
+            "messages_for_user": [],
+            "artifacts": [
+                {"type": "summary", "ref": "stub://pass", "version": "v1", "quality": "stub"}
+            ],
+            "context_delta": {
+                "decisions": [],
+                "adrs": [],
+                "open_questions": [],
+                "facts": [],
+                "assumptions": [],
+            },
+            "metrics": {"latency_ms": 1},
+        }
 
 
 def _split_payload_with_phases(phase_keys: list[str], diagnostics: dict[str, object]) -> dict[str, object]:
@@ -36,9 +54,8 @@ class OrchestratorWs05Tests(unittest.TestCase):
     def _new_orchestrator(self) -> tuple[Orchestrator, str, tempfile.TemporaryDirectory]:
         data_dir = tempfile.TemporaryDirectory()
         storage = Storage(data_root=data_dir.name)
-        worker = WorkerAdapter(mode="deterministic_stub")
         interpreter = Interpreter(mode="stub")
-        orchestrator = Orchestrator(storage, worker, interpreter)
+        orchestrator = Orchestrator(storage, PassWorker(), interpreter)
         project_id = orchestrator.create_project(
             name="ws05",
             workspace_root=str(Path(data_dir.name).resolve()),

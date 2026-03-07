@@ -1,6 +1,7 @@
 export type ProjectSummary = {
   project_id: string;
   name: string;
+  folder_name?: string;
   workspace_root: string;
   snapshot_version: number;
   last_audit_seq: number;

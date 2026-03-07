@@ -60,6 +60,27 @@ def project_task_context(
     )
 
 
+def project_finish_task_context(
+    snapshot: dict[str, Any],
+    node_id: str,
+    transition_type: str,
+) -> dict[str, Any]:
+    """
+    Build worker context for direct finish-task execution.
+
+    Contract:
+    - `mode` is `finish_task`
+    - `gate_id` is None because finish bypasses gate planning/execution
+    """
+    return _build_projected_context(
+        snapshot=snapshot,
+        node_id=node_id,
+        transition_type=transition_type,
+        mode="finish_task",
+        gate_id=None,
+    )
+
+
 def project_planning_context(
     snapshot: dict[str, Any],
     node_id: str,

@@ -8,15 +8,23 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from backend.main import create_app
+from backend.tests.support.codex_test_utils import fake_codex_cmd
 
 
 class VersionHistoryIntegrationTests(unittest.TestCase):
     def test_version_history_and_restore_branching(self) -> None:
         with tempfile.TemporaryDirectory() as data_dir, tempfile.TemporaryDirectory() as ws_dir:
             os.environ["PLANNINGTREE_DATA_ROOT"] = data_dir
-            os.environ["PLANNINGTREE_WORKER_MODE"] = "deterministic_stub"
-            os.environ["PLANNINGTREE_SPLIT_SOURCE"] = "deterministic"
+            os.environ["PLANNINGTREE_CODEX_CMD"] = fake_codex_cmd()
             os.environ["PLANNINGTREE_INTERPRETER_MODE"] = "stub"
+            for key in [
+                "PLANNINGTREE_WORKER_MODE",
+                "PLANNINGTREE_SPLIT_SOURCE",
+                "PLANNINGTREE_PLAN_SOURCE",
+                "PLANNINGTREE_NODE_TITLE_SOURCE",
+                "PLANNINGTREE_CODEX_TRANSPORT",
+            ]:
+                os.environ.pop(key, None)
             app = create_app()
             client = TestClient(app)
 

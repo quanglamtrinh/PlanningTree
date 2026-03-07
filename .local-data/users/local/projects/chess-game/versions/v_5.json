@@ -1,0 +1,490 @@
+{
+  "schema_version": "1",
+  "snapshot_version": 6,
+  "last_audit_seq": 12,
+  "project": {
+    "id": "proj_cc791e3d25",
+    "name": "chess game",
+    "workspace_root": "C:\\Users\\Thong\\PlanningTree\\PlanningTreeCodex",
+    "created_at": "2026-03-06T18:35:52.847146+00:00",
+    "why": ""
+  },
+  "persistent_layer": {
+    "original_intent": "chess game",
+    "root_prompt": "chess game",
+    "root_context": {},
+    "master_contract": null,
+    "decisions": [],
+    "adrs": [],
+    "open_questions": [],
+    "node_summaries": []
+  },
+  "working_layer": {
+    "recent_facts": [],
+    "active_assumptions": [],
+    "current_scope_fence": {
+      "allowed_paths": [
+        "C:\\Users\\Thong\\PlanningTree\\PlanningTreeCodex"
+      ],
+      "forbidden_paths": []
+    },
+    "sibling_contract_snapshots": [
+      {
+        "parent_node_id": "NODE_ROOT",
+        "sibling_node_id": "NODE_452ebe4ada",
+        "sibling_status": "draft",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 5,
+        "captured_audit_seq": 10,
+        "captured_at": "2026-03-06T22:59:29.227515+00:00"
+      },
+      {
+        "parent_node_id": "NODE_ROOT",
+        "sibling_node_id": "NODE_471492a917",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 5,
+        "captured_audit_seq": 10,
+        "captured_at": "2026-03-06T22:59:29.227575+00:00"
+      },
+      {
+        "parent_node_id": "NODE_452ebe4ada",
+        "sibling_node_id": "NODE_00a34c5b8a",
+        "sibling_status": "draft",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 5,
+        "captured_audit_seq": 10,
+        "captured_at": "2026-03-06T22:59:29.227583+00:00"
+      },
+      {
+        "parent_node_id": "NODE_452ebe4ada",
+        "sibling_node_id": "NODE_f49d94c776",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 5,
+        "captured_audit_seq": 10,
+        "captured_at": "2026-03-06T22:59:29.235372+00:00"
+      },
+      {
+        "parent_node_id": "NODE_452ebe4ada",
+        "sibling_node_id": "NODE_835ee2b067",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 5,
+        "captured_audit_seq": 10,
+        "captured_at": "2026-03-06T22:59:29.235386+00:00"
+      },
+      {
+        "parent_node_id": "NODE_471492a917",
+        "sibling_node_id": "NODE_b355507e89",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 5,
+        "captured_audit_seq": 10,
+        "captured_at": "2026-03-06T22:59:29.235396+00:00"
+      },
+      {
+        "parent_node_id": "NODE_471492a917",
+        "sibling_node_id": "NODE_d16127c349",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 5,
+        "captured_audit_seq": 10,
+        "captured_at": "2026-03-06T22:59:29.235421+00:00"
+      },
+      {
+        "parent_node_id": "NODE_471492a917",
+        "sibling_node_id": "NODE_ad069f5759",
+        "sibling_status": "locked",
+        "gate_ids": [],
+        "contract_version": null,
+        "captured_snapshot_version": 5,
+        "captured_audit_seq": 10,
+        "captured_at": "2026-03-06T22:59:29.235428+00:00"
+      }
+    ],
+    "pending_plan_reconfirmations": [],
+    "deferred_replan_nodes": []
+  },
+  "tree_state": {
+    "node_registry": [
+      {
+        "id": "NODE_ROOT",
+        "type": "task",
+        "status": "draft",
+        "parent_id": null,
+        "children_ids": [
+          "NODE_452ebe4ada",
+          "NODE_471492a917"
+        ],
+        "transition_type": "DEEPEN",
+        "planning_mode": "walking_skeleton",
+        "depth": 0,
+        "prompt": "chess game",
+        "goal_parse": {
+          "what": "chess game",
+          "why": ""
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 2,
+        "split_metadata": {
+          "mode": "walking_skeleton",
+          "split_source": "fallback_timeout",
+          "split_result": {
+            "simplified_scope": "Deterministic fallback skeleton for: chess game",
+            "epics": [
+              {
+                "epic_id": "WS-01",
+                "title": "Core end-to-end journey",
+                "prompt": "Prove core end-to-end journey for: chess game"
+              },
+              {
+                "epic_id": "WS-02",
+                "title": "Extended journey",
+                "prompt": "Prove secondary journey and edge interaction for: chess game"
+              }
+            ],
+            "phases_per_epic": {
+              "WS-01": {
+                "A": {
+                  "prompt": "Build fake/stub core end-to-end flow for: chess game",
+                  "definition_of_done": "UI state + contract + test (stub) are present."
+                },
+                "B": {
+                  "prompt": "Replace core stubs with real wiring for: chess game",
+                  "definition_of_done": "Real dependencies are connected and validated."
+                },
+                "C": {
+                  "prompt": "Harden core reliability and observability for: chess game",
+                  "definition_of_done": "Error paths and stability checks pass."
+                }
+              },
+              "WS-02": {
+                "A": {
+                  "prompt": "Build fake/stub extended flow for: chess game",
+                  "definition_of_done": "Extended flow is wired with stubs and testable."
+                },
+                "B": {
+                  "prompt": "Connect extended flow to real integrations for: chess game",
+                  "definition_of_done": "Extended dependencies are connected."
+                },
+                "C": {
+                  "prompt": "Harden extended flow reliability for: chess game",
+                  "definition_of_done": "Error paths and stability checks pass."
+                }
+              }
+            },
+            "what_this_proves": "System communicates end-to-end through phased depth.",
+            "explicitly_not_in_skeleton": [
+              "deep performance tuning",
+              "non-critical edge cases"
+            ]
+          },
+          "split_warnings": [
+            {
+              "code": "fallback_timeout",
+              "message": "split_generation timed out via Codex App; deterministic fallback applied.",
+              "recoverable": true,
+              "action_hint": "retry_real_split"
+            }
+          ],
+          "drift_diagnostics": {
+            "total_attempts": 1,
+            "drift_retry_count": 0,
+            "last_failed_criteria": [],
+            "last_drift_reasons": [],
+            "parent_chain_depth": 0,
+            "parent_chain_truncated": false,
+            "failure_stage": "generator"
+          },
+          "created_node_ids": [
+            "NODE_452ebe4ada",
+            "NODE_00a34c5b8a",
+            "NODE_f49d94c776",
+            "NODE_835ee2b067",
+            "NODE_471492a917",
+            "NODE_b355507e89",
+            "NODE_d16127c349",
+            "NODE_ad069f5759"
+          ],
+          "superseded_node_ids": []
+        },
+        "hierarchical_number": "",
+        "short_title": "Root"
+      },
+      {
+        "id": "NODE_452ebe4ada",
+        "type": "epic",
+        "status": "draft",
+        "parent_id": "NODE_ROOT",
+        "children_ids": [
+          "NODE_00a34c5b8a",
+          "NODE_f49d94c776",
+          "NODE_835ee2b067"
+        ],
+        "transition_type": "NEW_SCOPE",
+        "planning_mode": null,
+        "depth": 1,
+        "prompt": "Prove core end-to-end journey for: chess game",
+        "goal_parse": {
+          "what": "Prove core end-to-end journey for: chess game",
+          "why": "Walking Skeleton epic Core end-to-end journey"
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-01",
+            "phase": null
+          }
+        },
+        "hierarchical_number": "1",
+        "short_title": "Prove core end-to-end journey"
+      },
+      {
+        "id": "NODE_00a34c5b8a",
+        "type": "phase",
+        "status": "draft",
+        "parent_id": "NODE_452ebe4ada",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Build fake/stub core end-to-end flow for: chess game",
+        "goal_parse": {
+          "what": "Build fake/stub core end-to-end flow for: chess game",
+          "why": "Walking Skeleton phase A",
+          "acceptance_criteria": [
+            "UI state + contract + test (stub) are present."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-01",
+            "phase": "A"
+          }
+        },
+        "hierarchical_number": "1.A",
+        "short_title": "Fake/Walk"
+      },
+      {
+        "id": "NODE_f49d94c776",
+        "type": "phase",
+        "status": "locked",
+        "parent_id": "NODE_452ebe4ada",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Replace core stubs with real wiring for: chess game",
+        "goal_parse": {
+          "what": "Replace core stubs with real wiring for: chess game",
+          "why": "Walking Skeleton phase B",
+          "acceptance_criteria": [
+            "Real dependencies are connected and validated."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-01",
+            "phase": "B"
+          }
+        },
+        "hierarchical_number": "1.B",
+        "short_title": "Real/Connect"
+      },
+      {
+        "id": "NODE_835ee2b067",
+        "type": "phase",
+        "status": "locked",
+        "parent_id": "NODE_452ebe4ada",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Harden core reliability and observability for: chess game",
+        "goal_parse": {
+          "what": "Harden core reliability and observability for: chess game",
+          "why": "Walking Skeleton phase C",
+          "acceptance_criteria": [
+            "Error paths and stability checks pass."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-01",
+            "phase": "C"
+          }
+        },
+        "hierarchical_number": "1.C",
+        "short_title": "Harden"
+      },
+      {
+        "id": "NODE_471492a917",
+        "type": "epic",
+        "status": "locked",
+        "parent_id": "NODE_ROOT",
+        "children_ids": [
+          "NODE_b355507e89",
+          "NODE_d16127c349",
+          "NODE_ad069f5759"
+        ],
+        "transition_type": "NEW_SCOPE",
+        "planning_mode": null,
+        "depth": 1,
+        "prompt": "Prove secondary journey and edge interaction for: chess game",
+        "goal_parse": {
+          "what": "Prove secondary journey and edge interaction for: chess game",
+          "why": "Walking Skeleton epic Extended journey"
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-02",
+            "phase": null
+          }
+        },
+        "hierarchical_number": "2",
+        "short_title": "Prove secondary journey and"
+      },
+      {
+        "id": "NODE_b355507e89",
+        "type": "phase",
+        "status": "locked",
+        "parent_id": "NODE_471492a917",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Build fake/stub extended flow for: chess game",
+        "goal_parse": {
+          "what": "Build fake/stub extended flow for: chess game",
+          "why": "Walking Skeleton phase A",
+          "acceptance_criteria": [
+            "Extended flow is wired with stubs and testable."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-02",
+            "phase": "A"
+          }
+        },
+        "hierarchical_number": "2.A",
+        "short_title": "Fake/Walk"
+      },
+      {
+        "id": "NODE_d16127c349",
+        "type": "phase",
+        "status": "locked",
+        "parent_id": "NODE_471492a917",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Connect extended flow to real integrations for: chess game",
+        "goal_parse": {
+          "what": "Connect extended flow to real integrations for: chess game",
+          "why": "Walking Skeleton phase B",
+          "acceptance_criteria": [
+            "Extended dependencies are connected."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-02",
+            "phase": "B"
+          }
+        },
+        "hierarchical_number": "2.B",
+        "short_title": "Real/Connect"
+      },
+      {
+        "id": "NODE_ad069f5759",
+        "type": "phase",
+        "status": "locked",
+        "parent_id": "NODE_471492a917",
+        "children_ids": [],
+        "transition_type": "DEEPEN",
+        "planning_mode": null,
+        "depth": 2,
+        "prompt": "Harden extended flow reliability for: chess game",
+        "goal_parse": {
+          "what": "Harden extended flow reliability for: chess game",
+          "why": "Walking Skeleton phase C",
+          "acceptance_criteria": [
+            "Error paths and stability checks pass."
+          ]
+        },
+        "references": [],
+        "gate_plan": [],
+        "node_summary_ref": null,
+        "is_superseded": false,
+        "superseded_by": null,
+        "split_revision": 1,
+        "split_metadata": {
+          "ws_identity": {
+            "epic_id": "WS-02",
+            "phase": "C"
+          }
+        },
+        "hierarchical_number": "2.C",
+        "short_title": "Harden"
+      }
+    ],
+    "current_node_id": "NODE_ROOT",
+    "current_gate_id": null
+  },
+  "gate_runs": [],
+  "updated_at": "2026-03-06T22:59:29.277911+00:00"
+}

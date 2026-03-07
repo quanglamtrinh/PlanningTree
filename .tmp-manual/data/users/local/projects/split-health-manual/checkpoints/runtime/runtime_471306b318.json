@@ -1,0 +1,11 @@
+{
+  "checkpoint_id": "runtime_471306b318",
+  "created_at": "2026-03-06T22:55:26.714523+00:00",
+  "payload": {
+    "action": "split_node:start",
+    "payload": {
+      "node_id": "NODE_ROOT",
+      "mode": "walking_skeleton"
+    }
+  }
+}

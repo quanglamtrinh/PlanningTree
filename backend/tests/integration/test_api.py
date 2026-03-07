@@ -9,14 +9,46 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from backend.main import create_app
+from backend.tests.support.codex_test_utils import fake_codex_cmd
 
 
 class ApiIntegrationTests(unittest.TestCase):
+    def _configure_env(self, data_dir: str) -> None:
+        os.environ["PLANNINGTREE_DATA_ROOT"] = data_dir
+        os.environ["PLANNINGTREE_CODEX_CMD"] = fake_codex_cmd()
+        os.environ["PLANNINGTREE_INTERPRETER_MODE"] = "stub"
+        for key in [
+            "PLANNINGTREE_WORKER_MODE",
+            "PLANNINGTREE_PLAN_SOURCE",
+            "PLANNINGTREE_SPLIT_SOURCE",
+            "PLANNINGTREE_NODE_TITLE_SOURCE",
+            "PLANNINGTREE_CODEX_TRANSPORT",
+        ]:
+            os.environ.pop(key, None)
+
+    def test_worker_health_endpoint_reports_split_stack_and_probe(self) -> None:
+        with tempfile.TemporaryDirectory() as data_dir:
+            self._configure_env(data_dir)
+
+            app = create_app()
+            client = TestClient(app)
+
+            response = client.get("/v1/worker-health?probe=true")
+
+            self.assertEqual(response.status_code, 200)
+            payload = response.json()
+            split_worker = payload["split_worker"]
+            self.assertEqual(split_worker["worker_class"], "WorkerAdapter")
+            self.assertEqual(split_worker["planner_class"], "RealSplitPlanner")
+            self.assertEqual(split_worker["client_class"], "CodexAppClient")
+            self.assertEqual(split_worker["transport_class"], "StdioTransport")
+            self.assertTrue(split_worker["client_alive"])
+            self.assertTrue(split_worker["probe_ok"])
+            self.assertTrue(isinstance(split_worker.get("probe_thread_id"), str))
+
     def test_happy_path_endpoints(self) -> None:
         with tempfile.TemporaryDirectory() as data_dir, tempfile.TemporaryDirectory() as ws_dir:
-            os.environ["PLANNINGTREE_DATA_ROOT"] = data_dir
-            os.environ["PLANNINGTREE_WORKER_MODE"] = "deterministic_stub"
-            os.environ["PLANNINGTREE_INTERPRETER_MODE"] = "stub"
+            self._configure_env(data_dir)
 
             app = create_app()
             client = TestClient(app)
@@ -76,11 +108,7 @@ class ApiIntegrationTests(unittest.TestCase):
             self.assertGreater(int(rollback.json()["snapshot_version"]), run_snapshot_version)
 
             runtime_dir = (
-                Path(data_dir)
-                / "users"
-                / "local"
-                / "projects"
-                / project_id
+                app.state.storage.project_root(project_id)
                 / "checkpoints"
                 / "runtime"
             )
@@ -135,12 +163,9 @@ class ApiIntegrationTests(unittest.TestCase):
             self.assertEqual(len(snapshot_payload["tree_state"]["node_registry"]), 1)
             self.assertEqual(snapshot_payload["tree_state"]["node_registry"][0]["id"], "NODE_ROOT")
 
-    def test_plan_gates_forces_deterministic_when_stub_mode_with_real_plan_source(self) -> None:
+    def test_plan_gates_uses_codex_app_planner(self) -> None:
         with tempfile.TemporaryDirectory() as data_dir, tempfile.TemporaryDirectory() as ws_dir:
-            os.environ["PLANNINGTREE_DATA_ROOT"] = data_dir
-            os.environ["PLANNINGTREE_WORKER_MODE"] = "deterministic_stub"
-            os.environ["PLANNINGTREE_PLAN_SOURCE"] = "real"
-            os.environ["PLANNINGTREE_INTERPRETER_MODE"] = "stub"
+            self._configure_env(data_dir)
 
             app = create_app()
             client = TestClient(app)
@@ -169,16 +194,236 @@ class ApiIntegrationTests(unittest.TestCase):
             plan = client.post(f"/v1/projects/{project_id}/nodes/{node_id}/plan-gates", json={})
             self.assertEqual(plan.status_code, 200)
             payload = plan.json()
-            self.assertEqual(payload["planning_source"], "deterministic_config")
-            self.assertIn("plan_source_real_overridden_by_stub_mode", payload["planning_warnings"])
+            self.assertEqual(payload["planning_source"], "real")
+            self.assertEqual(payload["planning_warnings"], [])
             self.assertEqual(payload["gate_plan"][0]["gate_id"], "GATE_01")
+
+    def test_finish_endpoint_executes_directly_closes_and_advances_to_next_leaf(self) -> None:
+        with tempfile.TemporaryDirectory() as data_dir, tempfile.TemporaryDirectory() as ws_dir:
+            self._configure_env(data_dir)
+
+            app = create_app()
+            client = TestClient(app)
+
+            project_id = client.post(
+                "/v1/projects",
+                json={
+                    "name": "Finish Flow",
+                    "workspace_root": str(Path(ws_dir).resolve()),
+                    "original_intent": "finish endpoint",
+                    "why": "integration test",
+                },
+            ).json()["project_id"]
+
+            first_node_id = client.post(
+                f"/v1/projects/{project_id}/nodes",
+                json={
+                    "parent_id": "NODE_ROOT",
+                    "node_type": "task",
+                    "goal_parse": {"what": "First leaf"},
+                    "transition_type": "DEEPEN",
+                    "planning_mode": "finish",
+                },
+            ).json()["node_id"]
+            second_node_id = client.post(
+                f"/v1/projects/{project_id}/nodes",
+                json={
+                    "parent_id": "NODE_ROOT",
+                    "node_type": "task",
+                    "goal_parse": {"what": "Second leaf"},
+                    "transition_type": "DEEPEN",
+                    "planning_mode": "finish",
+                },
+            ).json()["node_id"]
+
+            snapshot = app.state.storage.load_snapshot(project_id)
+            updated = copy.deepcopy(snapshot)
+            for node in updated["tree_state"]["node_registry"]:
+                if node.get("id") == second_node_id:
+                    node["status"] = "locked"
+            app.state.storage.commit_snapshot_with_events(
+                project_id,
+                updated,
+                [{"type": "DELTA_APPLIED", "payload": {"manual_lock": second_node_id}}],
+                use_atomic_tx=True,
+            )
+
+            finish = client.post(
+                f"/v1/projects/{project_id}/nodes/{first_node_id}/finish",
+                json={},
+            )
+            self.assertEqual(finish.status_code, 200)
+            payload = finish.json()
+            self.assertFalse(payload["planned_now"])
+            self.assertEqual(payload["planning_source"], "direct_finish")
+            self.assertIsNone(payload["gate_id"])
+            self.assertEqual(payload["gate_status"], "PASS")
+            self.assertTrue(payload["closed"])
+            self.assertEqual(payload["next_node_id"], second_node_id)
+            self.assertTrue(isinstance(payload["execution_thread_id"], str))
+
+            final_snapshot = client.get(f"/v1/projects/{project_id}/snapshot").json()
+            node_by_id = {
+                item["id"]: item
+                for item in final_snapshot["tree_state"]["node_registry"]
+                if isinstance(item, dict) and item.get("id")
+            }
+            self.assertEqual(final_snapshot["tree_state"]["current_node_id"], second_node_id)
+            self.assertEqual(node_by_id[first_node_id]["status"], "closed")
+            self.assertEqual(node_by_id[second_node_id]["status"], "draft")
+
+    def test_finish_endpoint_uses_direct_codex_app_execution(self) -> None:
+        with tempfile.TemporaryDirectory() as data_dir, tempfile.TemporaryDirectory() as ws_dir:
+            self._configure_env(data_dir)
+
+            app = create_app()
+            client = TestClient(app)
+
+            project_id = client.post(
+                "/v1/projects",
+                json={
+                    "name": "Finish Plan Override",
+                    "workspace_root": str(Path(ws_dir).resolve()),
+                    "original_intent": "finish endpoint",
+                    "why": "integration test",
+                },
+            ).json()["project_id"]
+
+            node_id = client.post(
+                f"/v1/projects/{project_id}/nodes",
+                json={
+                    "parent_id": "NODE_ROOT",
+                    "node_type": "task",
+                    "goal_parse": {"what": "Finish leaf"},
+                    "transition_type": "DEEPEN",
+                    "planning_mode": "finish",
+                },
+            ).json()["node_id"]
+
+            finish = client.post(
+                f"/v1/projects/{project_id}/nodes/{node_id}/finish",
+                json={},
+            )
+            self.assertEqual(finish.status_code, 200)
+            payload = finish.json()
+            self.assertFalse(payload["planned_now"])
+            self.assertEqual(payload["planning_source"], "direct_finish")
+            self.assertEqual(payload["planning_warnings"], [])
+            self.assertIsNone(payload["gate_id"])
+            self.assertEqual(payload["gate_status"], "PASS")
+            self.assertTrue(payload["closed"])
+
+    def test_finish_endpoint_executes_non_leaf_without_auto_closing(self) -> None:
+        with tempfile.TemporaryDirectory() as data_dir, tempfile.TemporaryDirectory() as ws_dir:
+            self._configure_env(data_dir)
+
+            app = create_app()
+            client = TestClient(app)
+
+            project_id = client.post(
+                "/v1/projects",
+                json={
+                    "name": "Finish Parent Node",
+                    "workspace_root": str(Path(ws_dir).resolve()),
+                    "original_intent": "finish parent",
+                    "why": "integration test",
+                },
+            ).json()["project_id"]
+
+            parent_node_id = client.post(
+                f"/v1/projects/{project_id}/nodes",
+                json={
+                    "parent_id": "NODE_ROOT",
+                    "node_type": "task",
+                    "goal_parse": {"what": "Parent task"},
+                    "transition_type": "DEEPEN",
+                    "planning_mode": "finish",
+                },
+            ).json()["node_id"]
+
+            child_node_id = client.post(
+                f"/v1/projects/{project_id}/nodes",
+                json={
+                    "parent_id": parent_node_id,
+                    "node_type": "task",
+                    "goal_parse": {"what": "Child task"},
+                    "transition_type": "DEEPEN",
+                    "planning_mode": "finish",
+                },
+            ).json()["node_id"]
+
+            finish = client.post(
+                f"/v1/projects/{project_id}/nodes/{parent_node_id}/finish",
+                json={},
+            )
+            self.assertEqual(finish.status_code, 200)
+            payload = finish.json()
+            self.assertEqual(payload["gate_status"], "PASS")
+            self.assertFalse(payload["closed"])
+            self.assertEqual(payload["final_node_status"], "planned")
+            self.assertTrue(
+                any("active children" in message for message in payload["messages_for_user"])
+            )
+
+            snapshot = client.get(f"/v1/projects/{project_id}/snapshot").json()
+            node_by_id = {
+                item["id"]: item
+                for item in snapshot["tree_state"]["node_registry"]
+                if isinstance(item, dict) and item.get("id")
+            }
+            self.assertEqual(node_by_id[parent_node_id]["status"], "planned")
+            self.assertEqual(node_by_id[child_node_id]["status"], "draft")
+
+    def test_finish_endpoint_conflicts_when_mutation_lock_is_held(self) -> None:
+        with tempfile.TemporaryDirectory() as data_dir, tempfile.TemporaryDirectory() as ws_dir:
+            self._configure_env(data_dir)
+
+            app = create_app()
+            client = TestClient(app)
+
+            project_id = client.post(
+                "/v1/projects",
+                json={
+                    "name": "Finish Lock Conflict",
+                    "workspace_root": str(Path(ws_dir).resolve()),
+                    "original_intent": "finish conflict",
+                    "why": "integration test",
+                },
+            ).json()["project_id"]
+            node_id = client.post(
+                f"/v1/projects/{project_id}/nodes",
+                json={
+                    "parent_id": "NODE_ROOT",
+                    "node_type": "task",
+                    "goal_parse": {"what": "Conflict leaf"},
+                    "transition_type": "DEEPEN",
+                    "planning_mode": "finish",
+                },
+            ).json()["node_id"]
+
+            lock_owner = "finish-lock-owner"
+            acquired, _, _ = app.state.runner.lock_manager.acquire(
+                project_id=project_id,
+                lock_owner_id=lock_owner,
+                blocking_action="finish_node",
+                blocking_node_id=node_id,
+                retry_hint="wait_completion",
+            )
+            self.assertTrue(acquired)
+            try:
+                finish = client.post(
+                    f"/v1/projects/{project_id}/nodes/{node_id}/finish",
+                    json={},
+                )
+            finally:
+                app.state.runner.lock_manager.release(project_id, lock_owner)
+
+            self.assertEqual(finish.status_code, 409)
+            self.assertEqual(finish.json()["detail"]["reason"], "mutation_in_progress")
 
     def test_split_and_update_node_endpoints(self) -> None:
         with tempfile.TemporaryDirectory() as data_dir, tempfile.TemporaryDirectory() as ws_dir:
-            os.environ["PLANNINGTREE_DATA_ROOT"] = data_dir
-            os.environ["PLANNINGTREE_WORKER_MODE"] = "deterministic_stub"
-            os.environ["PLANNINGTREE_SPLIT_SOURCE"] = "deterministic"
-            os.environ["PLANNINGTREE_INTERPRETER_MODE"] = "stub"
+            self._configure_env(data_dir)
 
             app = create_app()
             client = TestClient(app)

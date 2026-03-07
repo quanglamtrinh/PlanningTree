@@ -18,22 +18,16 @@
 ## One-command local dev (cross-platform)
 
 - `python scripts/dev.py`
-- default worker mode is `real_codex_cli` (LLM-enabled split)
-- default split source is `real`
+- backend always uses Codex App Server over stdio
 - dev scripts auto-resolve `codex` path and set `PLANNINGTREE_CODEX_CMD` for backend
-- to force deterministic worker: `python scripts/dev.py --worker-mode deterministic_stub`
 
 ## Environment variables
 
 - `PLANNINGTREE_DATA_ROOT` (optional)
-- `PLANNINGTREE_WORKER_MODE` = `real_codex_cli` or `deterministic_stub`
-- `PLANNINGTREE_PLAN_SOURCE` = `deterministic` or `real` (default: `deterministic`)
 - `PLANNINGTREE_PLAN_TIMEOUT_SEC` (default: `60`)
-- `PLANNINGTREE_SPLIT_SOURCE` = `real` or `deterministic` (default: `real`)
-- `PLANNINGTREE_SPLIT_TIMEOUT_SEC` (default: `60`)
-- `PLANNINGTREE_NODE_TITLE_SOURCE` = `real` or `deterministic` (default: `real`)
+- `PLANNINGTREE_SPLIT_TIMEOUT_SEC` (default: `120`)
 - `PLANNINGTREE_NODE_TITLE_TIMEOUT_SEC` (default: `20`)
-- `PLANNINGTREE_CODEX_CMD` (default: `codex`)
+- `PLANNINGTREE_CODEX_CMD` (default: `codex`) and it must support `app-server --json-rpc`
 - `PLANNINGTREE_INTERPRETER_MODE` = `stub` or `full`
 
 ## Debug tips
@@ -68,7 +62,7 @@
     - `failure_stage`
 - Common split warning/source codes in WS-05:
   - warning codes: `drift_detected_retry_1`, `drift_detected_retry_2`, `fallback_drift_exhausted`, `parent_chain_truncated`
-  - split sources include: `real`, `deterministic_config`, `fallback_timeout`, `fallback_parse`, `fallback_schema`, `fallback_error`, `fallback_drift_exhausted`
+  - split sources include: `real`, `fallback_timeout`, `fallback_parse`, `fallback_schema`, `fallback_error`, `fallback_drift_exhausted`
 - Restore APIs:
   - `GET /v1/projects/{project_id}/versions`
   - `GET /v1/projects/{project_id}/versions/{version_id}/snapshot`

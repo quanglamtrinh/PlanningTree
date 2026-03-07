@@ -19,9 +19,8 @@ class MigrationTests(unittest.TestCase):
                 original_intent="x",
                 why="y",
             )
-            state_path = (
-                Path(data_dir) / "users" / "local" / "projects" / project_id / "state.json"
-            )
+            project_root = storage.project_root(project_id)
+            state_path = project_root / "state.json"
             snapshot = json.loads(state_path.read_text(encoding="utf-8"))
             snapshot["schema_version"] = "0"
             state_path.write_text(
@@ -31,14 +30,7 @@ class MigrationTests(unittest.TestCase):
             loaded = storage.load_snapshot(project_id)
             self.assertEqual(loaded["schema_version"], "0")
 
-            backup_path = (
-                Path(data_dir)
-                / "users"
-                / "local"
-                / "projects"
-                / project_id
-                / "state.pre_migration.v0.bak.json"
-            )
+            backup_path = project_root / "state.pre_migration.v0.bak.json"
             self.assertTrue(backup_path.exists())
 
             events = storage.iter_audit_since(project_id, 0)
@@ -55,9 +47,7 @@ class MigrationTests(unittest.TestCase):
                 original_intent="x",
                 why="y",
             )
-            state_path = (
-                Path(data_dir) / "users" / "local" / "projects" / project_id / "state.json"
-            )
+            state_path = storage.project_root(project_id) / "state.json"
             snapshot = json.loads(state_path.read_text(encoding="utf-8"))
             snapshot["schema_version"] = "999"
             state_path.write_text(

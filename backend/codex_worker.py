@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import hashlib
 import json
-import subprocess
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -17,98 +15,29 @@ from .json_extract import extract_first_json_object
 from .models import (
     ALLOWED_ARTIFACT_QUALITIES,
     ALLOWED_ARTIFACT_TYPES,
-    ALLOWED_PATCH_TYPES,
     ALLOWED_ENVELOPE_STATUS,
+    ALLOWED_PATCH_TYPES,
+    new_id,
 )
-from .models import new_id
 
 if TYPE_CHECKING:
     from .codex_app_client import CodexAppClient
 
 
-def _stable_seed(task_context: dict[str, Any]) -> str:
-    goal_parse = task_context.get("node_goal_parse", {})
-    impacted_node_ids = goal_parse.get("simulation_impacted_node_ids", [])
-    if not isinstance(impacted_node_ids, list):
-        impacted_node_ids = []
-    canonical = {
-        "goal_parse_what": goal_parse.get("what", ""),
-        "node_id": task_context.get("node_id", ""),
-        "gate_id": task_context.get("gate_id", ""),
-        "simulation_patch_type": goal_parse.get("simulation_patch_type", ""),
-        "simulation_impacted_node_ids": sorted(
-            [item for item in impacted_node_ids if isinstance(item, str)]
-        ),
-        "simulation_latency_ms": goal_parse.get("simulation_latency_ms", 0),
-    }
-    encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode(
-        "utf-8"
-    )
-    return hashlib.sha256(encoded).hexdigest()
-
-
-class DeterministicStubWorker:
-    def run(self, task_context: dict[str, Any]) -> dict[str, Any]:
-        seed = _stable_seed(task_context)
-        goal_parse = task_context.get("node_goal_parse", {})
-        simulation_patch_type = str(goal_parse.get("simulation_patch_type", "")).lower()
-        simulation_latency_ms_raw = goal_parse.get("simulation_latency_ms", 0)
-        simulation_latency_ms = 0
-        if isinstance(simulation_latency_ms_raw, int) and simulation_latency_ms_raw > 0:
-            simulation_latency_ms = simulation_latency_ms_raw
-        impacted_node_ids_raw = goal_parse.get("simulation_impacted_node_ids", [])
-        impacted_node_ids = []
-        if isinstance(impacted_node_ids_raw, list):
-            impacted_node_ids = [
-                item for item in impacted_node_ids_raw if isinstance(item, str) and item
-            ]
-        if simulation_latency_ms > 0:
-            time.sleep(simulation_latency_ms / 1000)
-        forced_status = (
-            task_context.get("test_hint", {}).get("expected_status", "").upper()
-        )
-        status = forced_status if forced_status in {"PASS", "FAIL", "NEEDS_USER", "BLOCKED"} else "PASS"
-        artifact_ref = f"stub://artifact/{seed[:16]}"
-
-        patch_type = "clarification"
-        details = "No contract changes from deterministic stub"
-        if simulation_patch_type in {"breaking", "scope_shift", "tightening", "additive"}:
-            patch_type = simulation_patch_type
-            details = f"Deterministic stub simulation patch: {simulation_patch_type}"
-
-        contract_patch: dict[str, Any] = {
-            "patch_type": patch_type,
-            "details": details,
-        }
-        if patch_type in {"breaking", "scope_shift"} and impacted_node_ids:
-            contract_patch["impacted_node_ids"] = impacted_node_ids
-
-        return {
-            "status": status,
-            "messages_for_user": [] if status == "PASS" else [f"Worker returned {status}"],
-            "artifacts": [
-                {
-                    "type": "summary",
-                    "ref": artifact_ref,
-                    "version": "v1",
-                    "quality": "stub",
-                }
-            ],
-            "context_delta": {
-                "decisions": [],
-                "adrs": [],
-                "open_questions": [],
-                "contract_patch": contract_patch,
-                "facts": [{"seed": seed[:16]}],
-                "assumptions": [],
-            },
-            "metrics": {"latency_ms": max(1, simulation_latency_ms), "tokens": 0},
-        }
-
-
-class RealCodexCliWorker:
-    def __init__(self, codex_cmd: str = "codex") -> None:
-        self.codex_cmd = codex_cmd
+class _CodexWorkerCommon:
+    def _resolve_finish_task_workspace(self, task_context: dict[str, Any]) -> tuple[str | None, str | None]:
+        raw_workspace = task_context.get("workspace_root")
+        if not isinstance(raw_workspace, str) or not raw_workspace.strip():
+            return None, "workspace_root is required for finish-task execution"
+        try:
+            resolved = Path(raw_workspace).expanduser().resolve()
+        except (OSError, RuntimeError, ValueError) as exc:
+            return None, f"workspace_root could not be resolved: {exc}"
+        if not resolved.exists():
+            return None, f"workspace_root does not exist: {resolved}"
+        if not resolved.is_dir():
+            return None, f"workspace_root is not a directory: {resolved}"
+        return str(resolved), None
 
     def _build_run_gate_prompt(self, task_context: dict[str, Any]) -> str:
         gate_context = {
@@ -158,6 +87,28 @@ class RealCodexCliWorker:
             "- Do not output markdown.\n"
             "- Do not output prose before or after JSON.\n"
         )
+
+    def _execution_mode(self, task_context: dict[str, Any]) -> str:
+        mode = str(task_context.get("execution_mode", "gate")).strip().lower()
+        if mode == "finish_task":
+            return "finish_task"
+        return "gate"
+
+    def _build_finish_task_prompt(self, task_context: dict[str, Any]) -> str:
+        title = str(task_context.get("node_short_title", "")).strip()
+        prompt = str(task_context.get("node_prompt", "")).strip()
+        goal = str(task_context.get("node_goal_parse", {}).get("what", "")).strip()
+        workspace = str(task_context.get("workspace_root", "")).strip()
+
+        effective_prompt = prompt or goal
+        sections: list[str] = []
+        if title:
+            sections.append(f"Task: {title}")
+        if effective_prompt:
+            sections.append(effective_prompt)
+        if workspace:
+            sections.append(f"Workspace: {workspace}")
+        return "\n\n".join(sections)
 
     def _sanitize_envelope(
         self,
@@ -212,9 +163,7 @@ class RealCodexCliWorker:
             quality = item.get("quality")
 
             if not isinstance(artifact_type, str) or artifact_type not in ALLOWED_ARTIFACT_TYPES:
-                sanitizer_facts.append(
-                    {"dropped_artifact_invalid_type": str(artifact_type)}
-                )
+                sanitizer_facts.append({"dropped_artifact_invalid_type": str(artifact_type)})
                 continue
             if not isinstance(artifact_ref, str) or not artifact_ref:
                 sanitizer_facts.append({"dropped_artifact_invalid_ref": True})
@@ -238,9 +187,7 @@ class RealCodexCliWorker:
                         }
                     )
             if normalized_quality is None:
-                sanitizer_facts.append(
-                    {"dropped_artifact_invalid_quality": str(quality)}
-                )
+                sanitizer_facts.append({"dropped_artifact_invalid_quality": str(quality)})
                 continue
 
             artifacts.append(
@@ -273,9 +220,7 @@ class RealCodexCliWorker:
                 context_delta[list_field] = list(value)
             else:
                 context_delta[list_field] = []
-                sanitizer_facts.append(
-                    {"sanitizer_invalid_context_delta_field": list_field}
-                )
+                sanitizer_facts.append({"sanitizer_invalid_context_delta_field": list_field})
         contract_patch = raw_context_delta.get("contract_patch")
         if isinstance(contract_patch, dict):
             patch_type = contract_patch.get("patch_type")
@@ -339,7 +284,6 @@ class RealCodexCliWorker:
         reason_code: str,
         message: str,
         latency_ms: int,
-        cli_return_code: int,
         run_ref: str,
     ) -> dict[str, Any]:
         return {
@@ -357,28 +301,38 @@ class RealCodexCliWorker:
                 "decisions": [],
                 "adrs": [],
                 "open_questions": [],
-                "facts": [
-                    {"worker_error_code": reason_code},
-                    {"cli_return_code": cli_return_code},
-                ],
+                "facts": [{"worker_error_code": reason_code}],
                 "assumptions": [],
             },
             "metrics": {"latency_ms": latency_ms},
         }
 
-    def _is_auth_or_config_fatal(self, stderr: str, stdout: str) -> bool:
-        combined = f"{stderr}\n{stdout}".lower()
-        patterns = (
-            "api key",
-            "missing key",
-            "authentication",
-            "unauthorized",
-            "forbidden",
-            "not logged in",
-            "invalid token",
-            "access denied",
-        )
-        return any(pattern in combined for pattern in patterns)
+    def _synthetic_pass_envelope(
+        self,
+        stdout: str,
+        latency_ms: int,
+        run_ref: str,
+    ) -> dict[str, Any]:
+        return {
+            "status": "PASS",
+            "messages_for_user": [],
+            "artifacts": [
+                {
+                    "type": "summary",
+                    "ref": f"codex://finish/{run_ref}",
+                    "version": "v1",
+                    "quality": "real",
+                }
+            ],
+            "context_delta": {
+                "decisions": [],
+                "adrs": [],
+                "open_questions": [],
+                "facts": [{"codex_output_preview": stdout[:500]}],
+                "assumptions": [],
+            },
+            "metrics": {"latency_ms": latency_ms},
+        }
 
     def _attach_required_artifacts(
         self,
@@ -429,7 +383,7 @@ class RealCodexCliWorker:
                         }
                     )
                     existing_refs.add(path_resolved)
-            except Exception as exc:  # pragma: no cover - defensive path
+            except Exception as exc:  # pragma: no cover
                 facts.append(
                     {
                         "artifact_target_write_failed": True,
@@ -438,129 +392,69 @@ class RealCodexCliWorker:
                     }
                 )
 
-    def run(self, task_context: dict[str, Any]) -> dict[str, Any]:
-        prompt = self._build_run_gate_prompt(task_context)
-        run_ref = new_id("rw")
 
-        started_at = time.perf_counter()
-        try:
-            result = subprocess.run(
-                [self.codex_cmd, "exec", prompt],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=120,
-            )
-            latency_ms = int((time.perf_counter() - started_at) * 1000)
-            parsed = extract_first_json_object(result.stdout or "")
-            if parsed is not None:
-                envelope = self._sanitize_envelope(parsed, run_ref=run_ref)
-                if result.returncode != 0:
-                    envelope.setdefault("context_delta", {}).setdefault("facts", []).append(
-                        {"cli_return_code": result.returncode}
-                    )
-            else:
-                stderr_excerpt = (result.stderr or "").strip()[:500]
-                stdout_excerpt = (result.stdout or "").strip()[:500]
-                if result.returncode != 0:
-                    if self._is_auth_or_config_fatal(result.stderr or "", result.stdout or ""):
-                        envelope = self._fallback_blocked(
-                            reason_code="codex_auth_or_config_error",
-                            message=f"Codex auth/config error: {stderr_excerpt or stdout_excerpt}",
-                            latency_ms=latency_ms,
-                            blocker_type="unknown",
-                            run_ref=run_ref,
-                        )
-                    else:
-                        envelope = self._fallback_fail(
-                            reason_code="codex_cli_nonzero",
-                            message=f"Codex CLI failed: {stderr_excerpt or stdout_excerpt}",
-                            latency_ms=latency_ms,
-                            cli_return_code=result.returncode,
-                            run_ref=run_ref,
-                        )
-                else:
-                    envelope = self._fallback_blocked(
-                        reason_code="invalid_json_output",
-                        message="Codex output was not valid JSON envelope",
-                        latency_ms=latency_ms,
-                        blocker_type="ambiguity",
-                        run_ref=run_ref,
-                    )
-            self._attach_required_artifacts(
-                envelope,
-                task_context=task_context,
-                stdout_preview=result.stdout or "",
-            )
-            envelope.setdefault("metrics", {})["latency_ms"] = latency_ms
-            try:
-                validate_envelope(envelope)
-            except EnvelopeValidationError:
+class CodexAppWorker(_CodexWorkerCommon):
+    """Gate executor that uses Codex App Server via CodexAppClient."""
+
+    def __init__(self, client: CodexAppClient) -> None:
+        self._client = client
+
+    def run(self, task_context: dict[str, Any]) -> dict[str, Any]:
+        execution_mode = self._execution_mode(task_context)
+        requested_cwd: str | None = None
+        effective_task_context = task_context
+        if execution_mode == "finish_task":
+            requested_cwd, workspace_error = self._resolve_finish_task_workspace(task_context)
+            if workspace_error is not None:
+                latency_ms = 0
                 envelope = self._fallback_blocked(
-                    reason_code="invalid_envelope_schema",
-                    message="Codex envelope failed schema validation",
+                    reason_code="invalid_workspace_root",
+                    message=workspace_error,
                     latency_ms=latency_ms,
-                    blocker_type="ambiguity",
-                    run_ref=run_ref,
+                    blocker_type="unknown",
+                    run_ref=new_id("rw"),
                 )
                 self._attach_required_artifacts(
                     envelope,
                     task_context=task_context,
-                    stdout_preview=result.stdout or "",
+                    stdout_preview="",
                 )
                 validate_envelope(envelope)
-            return envelope
-        except FileNotFoundError as exc:
-            envelope = self._fallback_blocked(
-                reason_code="codex_cli_not_found",
-                message=f"Codex CLI not found: {exc}",
-                latency_ms=0,
-                blocker_type="unknown",
-                run_ref=run_ref,
-            )
-            self._attach_required_artifacts(
-                envelope,
-                task_context=task_context,
-                stdout_preview="",
-            )
-            validate_envelope(envelope)
-            return envelope
-        except subprocess.TimeoutExpired:
-            envelope = self._fallback_blocked(
-                reason_code="codex_cli_timeout",
-                message="Codex CLI execution timed out",
-                latency_ms=120000,
-                blocker_type="external_dependency",
-                run_ref=run_ref,
-            )
-            self._attach_required_artifacts(
-                envelope,
-                task_context=task_context,
-                stdout_preview="",
-            )
-            validate_envelope(envelope)
-            return envelope
-
-
-class CodexAppWorker(RealCodexCliWorker):
-    """Gate executor that uses CodexAppClient instead of subprocess."""
-
-    def __init__(self, client: CodexAppClient) -> None:
-        super().__init__()
-        self._client = client
-
-    def run(self, task_context: dict[str, Any]) -> dict[str, Any]:
-        prompt = self._build_run_gate_prompt(task_context)
+                return envelope
+            effective_task_context = dict(task_context)
+            effective_task_context["workspace_root"] = requested_cwd
+        prompt = (
+            self._build_finish_task_prompt(effective_task_context)
+            if execution_mode == "finish_task"
+            else self._build_run_gate_prompt(task_context)
+        )
         run_ref = new_id("rw")
+        requested_thread_id = task_context.get("execution_thread_id")
+        if not isinstance(requested_thread_id, str) or not requested_thread_id.strip():
+            requested_thread_id = None
 
         started_at = time.perf_counter()
         try:
-            response = self._client.send_prompt(prompt, timeout_sec=120)
+            response = self._client.send_prompt(
+                prompt,
+                timeout_sec=120,
+                thread_id=requested_thread_id,
+                cwd=requested_cwd,
+            )
             latency_ms = int((time.perf_counter() - started_at) * 1000)
             stdout = response["stdout"]
+            response_thread_id = response.get("thread_id")
+            if not isinstance(response_thread_id, str) or not response_thread_id.strip():
+                response_thread_id = None
             parsed = extract_first_json_object(stdout)
             if parsed is not None:
                 envelope = self._sanitize_envelope(parsed, run_ref=run_ref)
+            elif execution_mode == "finish_task":
+                envelope = self._synthetic_pass_envelope(
+                    stdout=stdout,
+                    latency_ms=latency_ms,
+                    run_ref=run_ref,
+                )
             else:
                 envelope = self._fallback_blocked(
                     reason_code="invalid_json_output",
@@ -569,6 +463,9 @@ class CodexAppWorker(RealCodexCliWorker):
                     blocker_type="ambiguity",
                     run_ref=run_ref,
                 )
+
+            if response_thread_id is not None:
+                envelope["execution_thread_id"] = response_thread_id
             self._attach_required_artifacts(
                 envelope,
                 task_context=task_context,
@@ -585,6 +482,8 @@ class CodexAppWorker(RealCodexCliWorker):
                     blocker_type="ambiguity",
                     run_ref=run_ref,
                 )
+                if response_thread_id is not None:
+                    envelope["execution_thread_id"] = response_thread_id
                 self._attach_required_artifacts(
                     envelope,
                     task_context=task_context,
@@ -601,13 +500,6 @@ class CodexAppWorker(RealCodexCliWorker):
                 blocker_type="external_dependency",
                 run_ref=run_ref,
             )
-            self._attach_required_artifacts(
-                envelope,
-                task_context=task_context,
-                stdout_preview="",
-            )
-            validate_envelope(envelope)
-            return envelope
         except CodexTransportNotFound as exc:
             envelope = self._fallback_blocked(
                 reason_code="codex_app_server_not_available",
@@ -616,13 +508,6 @@ class CodexAppWorker(RealCodexCliWorker):
                 blocker_type="unknown",
                 run_ref=run_ref,
             )
-            self._attach_required_artifacts(
-                envelope,
-                task_context=task_context,
-                stdout_preview="",
-            )
-            validate_envelope(envelope)
-            return envelope
         except CodexTransportError as exc:
             latency_ms = int((time.perf_counter() - started_at) * 1000)
             envelope = self._fallback_blocked(
@@ -632,10 +517,11 @@ class CodexAppWorker(RealCodexCliWorker):
                 blocker_type="unknown",
                 run_ref=run_ref,
             )
-            self._attach_required_artifacts(
-                envelope,
-                task_context=task_context,
-                stdout_preview="",
-            )
-            validate_envelope(envelope)
-            return envelope
+
+        self._attach_required_artifacts(
+            envelope,
+            task_context=task_context,
+            stdout_preview="",
+        )
+        validate_envelope(envelope)
+        return envelope

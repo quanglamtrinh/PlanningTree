@@ -3,7 +3,11 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from .context_projection import project_planning_context, project_task_context
+from .context_projection import (
+    project_finish_task_context,
+    project_planning_context,
+    project_task_context,
+)
 from .envelope import validate_envelope
 from .envelope_handlers import classify_blocker, classify_status, route_blocker
 from .fsm import assert_node_transition
@@ -55,11 +59,10 @@ class Orchestrator:
             self.worker_adapter = worker_adapter
         else:
             self.worker_adapter = WorkerAdapter(
-                mode="deterministic_stub",
                 worker_override=worker_adapter,
             )
         self.interpreter = interpreter
-        self.node_title_planner = node_title_planner or NodeTitlePlanner(source="deterministic")
+        self.node_title_planner = node_title_planner or NodeTitlePlanner()
         self.logger = get_logger("planningtree.orchestrator")
 
     def create_project(
@@ -1643,6 +1646,169 @@ class Orchestrator:
             return True
         return False
 
+    def _build_finish_task_context(
+        self,
+        *,
+        snapshot: dict[str, Any],
+        project_id: str,
+        node_id: str,
+        attempt_no: int,
+        execution_thread_id: str | None = None,
+    ) -> dict[str, Any]:
+        node = self._find_node(snapshot, node_id)
+        transition_type = str(node.get("transition_type", "DEEPEN"))
+        task_context = project_finish_task_context(snapshot, node_id, transition_type)
+        task_context["project_id"] = project_id
+        task_context["attempt_no"] = attempt_no
+        task_context["execution_mode"] = "finish_task"
+        task_context["node_short_title"] = node.get("short_title", "")
+        task_context["node_prompt"] = node.get("prompt", "")
+        workspace_root = self.storage.project_workspace_root(
+            project_id,
+            snapshot=snapshot,
+            ensure_exists=True,
+        )
+        task_context["workspace_root"] = workspace_root
+        scope_fence = task_context.get("current_scope_fence", {})
+        if isinstance(scope_fence, dict):
+            updated_scope_fence = dict(scope_fence)
+            updated_scope_fence["allowed_paths"] = [workspace_root] if workspace_root else []
+            task_context["current_scope_fence"] = updated_scope_fence
+        if execution_thread_id:
+            task_context["execution_thread_id"] = execution_thread_id
+        return task_context
+
+    def run_finish_task(
+        self,
+        project_id: str,
+        node_id: str,
+        *,
+        attempt_no: int = 1,
+        execution_thread_id: str | None = None,
+    ) -> dict[str, Any]:
+        snapshot = self.storage.load_snapshot(project_id)
+        node = self._find_node(snapshot, node_id)
+        if node.get("is_superseded"):
+            raise ValueError(f"Node {node_id} is superseded")
+        if node.get("status") == "locked":
+            raise ValueError(f"Node {node_id} is locked")
+        if node.get("status") == "closed":
+            raise ValueError(f"Node {node_id} is closed")
+
+        task_context = self._build_finish_task_context(
+            snapshot=snapshot,
+            project_id=project_id,
+            node_id=node_id,
+            attempt_no=attempt_no,
+            execution_thread_id=execution_thread_id,
+        )
+
+        envelope = self.worker_adapter.run_finish_task(task_context)
+        validate_envelope(envelope)
+        gate_status = str(envelope["status"])
+        resolved_execution_thread_id = envelope.get("execution_thread_id")
+        if not isinstance(resolved_execution_thread_id, str) or not resolved_execution_thread_id.strip():
+            resolved_execution_thread_id = None
+        status_action = classify_status(gate_status)
+        blocker_type: str | None = None
+        blocker_route: dict[str, Any] | None = None
+
+        updated = copy.deepcopy(snapshot)
+        updated_node = self._find_node(updated, node_id)
+        updated["tree_state"]["current_node_id"] = node_id
+        updated["tree_state"]["current_gate_id"] = None
+        assert_node_transition(str(updated_node["status"]), "running")
+        updated_node["status"] = "running"
+
+        self._apply_context_delta(updated, envelope.get("context_delta", {}))
+
+        if status_action == "classify_blocker":
+            blocker_type = classify_blocker(envelope.get("context_delta", {}))
+            blocker_route = route_blocker(blocker_type, envelope)
+            open_question = blocker_route.get("open_question")
+            if isinstance(open_question, dict):
+                updated["persistent_layer"]["open_questions"].append(open_question)
+            if blocker_route.get("message"):
+                messages = envelope.setdefault("messages_for_user", [])
+                if blocker_route["message"] not in messages:
+                    messages.append(blocker_route["message"])
+
+        run_id = new_id("run")
+        event_blueprints: list[dict[str, Any]] = [
+            {
+                "type": "FINISH_TASK_STARTED",
+                "node_id": node_id,
+                "payload": {
+                    "attempt_no": attempt_no,
+                    "execution_mode": "finish_task",
+                },
+            },
+            {
+                "type": "FINISH_TASK_RECORDED",
+                "node_id": node_id,
+                "payload": {
+                    "status": gate_status,
+                    "run_id": run_id,
+                    "blocker_type": blocker_type,
+                },
+            },
+            {
+                "type": "DELTA_APPLIED",
+                "node_id": node_id,
+                "payload": {
+                    "status_action": status_action,
+                    "execution_mode": "finish_task",
+                },
+            },
+        ]
+        if blocker_route:
+            event_blueprints.append(
+                {
+                    "type": "BLOCKER_CLASSIFIED",
+                    "node_id": node_id,
+                    "payload": {
+                        "blocker_type": blocker_type,
+                        "action_taken": blocker_route.get("action_taken"),
+                        "retryable": blocker_route.get("retryable", False),
+                        "phase_marker": "blocker_classified",
+                    },
+                }
+            )
+
+        committed_snapshot, committed_events = self.storage.commit_snapshot_with_events(
+            project_id,
+            updated,
+            event_blueprints,
+            use_atomic_tx=True,
+        )
+
+        self.storage.append_decisions(
+            project_id, envelope.get("context_delta", {}).get("decisions", [])
+        )
+        self.storage.append_adrs(project_id, envelope.get("context_delta", {}).get("adrs", []))
+
+        summary = self.interpreter.render_gate_summary(
+            gate_id="FINISH_TASK",
+            status=gate_status,
+            snapshot=committed_snapshot,
+            audit_tail=committed_events,
+        )
+        return {
+            "run_id": run_id,
+            "deduplicated": False,
+            "gate_status": gate_status,
+            "blocker_type": blocker_type,
+            "retryable": self.should_retry(gate_status, blocker_type),
+            "requires_replan": False,
+            "impacted_node_ids": [],
+            "summary": summary,
+            "snapshot_version": committed_snapshot["snapshot_version"],
+            "last_audit_seq": committed_snapshot["last_audit_seq"],
+            "execution_thread_id": resolved_execution_thread_id,
+            "messages_for_user": envelope.get("messages_for_user", []),
+            "events": committed_events,
+        }
+
     def run_gate(
         self,
         project_id: str,
@@ -1651,6 +1817,8 @@ class Orchestrator:
         internal_idempotency_key: str,
         idempotency_key_client: str | None = None,
         attempt_no: int = 1,
+        execution_thread_id: str | None = None,
+        execution_mode: str = "gate",
     ) -> dict[str, Any]:
         snapshot = self.storage.load_snapshot(project_id)
         existing = self._find_internal_dedup_run(
@@ -1669,6 +1837,7 @@ class Orchestrator:
                 "impacted_node_ids": list(existing.get("impacted_node_ids", [])),
                 "snapshot_version": snapshot["snapshot_version"],
                 "last_audit_seq": snapshot["last_audit_seq"],
+                "execution_thread_id": None,
                 "messages_for_user": [],
                 "events": [],
             }
@@ -1697,6 +1866,22 @@ class Orchestrator:
         task_context["idempotency_key"] = internal_idempotency_key
         task_context["idempotency_key_client"] = idempotency_key_client
         task_context["attempt_no"] = attempt_no
+        task_context["execution_mode"] = execution_mode
+        task_context["node_short_title"] = node.get("short_title", "")
+        task_context["node_prompt"] = node.get("prompt", "")
+        workspace_root = self.storage.project_workspace_root(
+            project_id,
+            snapshot=snapshot,
+            ensure_exists=True,
+        )
+        task_context["workspace_root"] = workspace_root
+        scope_fence = task_context.get("current_scope_fence", {})
+        if isinstance(scope_fence, dict):
+            updated_scope_fence = dict(scope_fence)
+            updated_scope_fence["allowed_paths"] = [workspace_root] if workspace_root else []
+            task_context["current_scope_fence"] = updated_scope_fence
+        if execution_thread_id:
+            task_context["execution_thread_id"] = execution_thread_id
         task_context["artifact_targets"] = [
             self.storage.build_gate_artifact_target(
                 project_id=project_id,
@@ -1710,6 +1895,9 @@ class Orchestrator:
         envelope = self.worker_adapter.run_gate(task_context)
         validate_envelope(envelope)
         gate_status = str(envelope["status"])
+        resolved_execution_thread_id = envelope.get("execution_thread_id")
+        if not isinstance(resolved_execution_thread_id, str) or not resolved_execution_thread_id.strip():
+            resolved_execution_thread_id = None
         status_action = classify_status(gate_status)
         blocker_type: str | None = None
         blocker_route: dict[str, Any] | None = None
@@ -1897,6 +2085,7 @@ class Orchestrator:
             "summary": summary,
             "snapshot_version": committed_snapshot["snapshot_version"],
             "last_audit_seq": committed_snapshot["last_audit_seq"],
+            "execution_thread_id": resolved_execution_thread_id,
             "messages_for_user": envelope.get("messages_for_user", []),
             "events": committed_events,
         }
@@ -2008,6 +2197,33 @@ class Orchestrator:
             return next_id
         return None
 
+    def _find_last_unlocked_node_id(self, event_blueprints: list[dict[str, Any]]) -> str | None:
+        for blueprint in reversed(event_blueprints):
+            if blueprint.get("type") != "NODE_UNLOCKED":
+                continue
+            node_id = blueprint.get("node_id")
+            if isinstance(node_id, str) and node_id:
+                return node_id
+        return None
+
+    def _find_first_actionable_descendant(
+        self,
+        snapshot: dict[str, Any],
+        node_id: str,
+    ) -> str | None:
+        actionable_statuses = {"draft", "planned", "needs_replan"}
+        node = self._find_node(snapshot, node_id)
+        children = self._active_child_nodes(snapshot, node_id)
+        for child in children:
+            if str(child.get("status")) not in actionable_statuses:
+                continue
+            resolved = self._find_first_actionable_descendant(snapshot, str(child.get("id")))
+            if resolved is not None:
+                return resolved
+        if not children and not node.get("is_superseded") and str(node.get("status")) in actionable_statuses:
+            return node_id
+        return None
+
     def _auto_close_cascade(
         self,
         snapshot: dict[str, Any],
@@ -2057,6 +2273,119 @@ class Orchestrator:
                 )
             self._unlock_next_sibling(snapshot, parent_id, event_blueprints)
             parent_id = parent.get("parent_id")
+
+    def _restore_running_node_status(
+        self,
+        project_id: str,
+        node_id: str,
+        *,
+        restore_status: str,
+    ) -> dict[str, Any]:
+        snapshot = self.storage.load_snapshot(project_id)
+        node = self._find_node(snapshot, node_id)
+        if node.get("status") != "running":
+            return snapshot
+
+        updated = copy.deepcopy(snapshot)
+        updated_node = self._find_node(updated, node_id)
+        resolved_restore_status = "planned" if restore_status == "draft" else restore_status
+        assert_node_transition(str(updated_node.get("status")), resolved_restore_status)
+        updated_node["status"] = resolved_restore_status
+        committed_snapshot, _ = self.storage.commit_snapshot_with_events(
+            project_id,
+            updated,
+            [],
+            use_atomic_tx=True,
+        )
+        return committed_snapshot
+
+    def _reset_running_node_after_finish_failure(
+        self,
+        project_id: str,
+        node_id: str,
+        *,
+        restore_status: str = "planned",
+    ) -> dict[str, Any]:
+        return self._restore_running_node_status(
+            project_id,
+            node_id,
+            restore_status=restore_status,
+        )
+
+    def _close_node_internal(
+        self,
+        project_id: str,
+        node_id: str,
+        *,
+        allow_running: bool = False,
+        advance_current_to_next: bool = False,
+    ) -> dict[str, Any]:
+        snapshot = self.storage.load_snapshot(project_id)
+        node = self._find_node(snapshot, node_id)
+        if node.get("is_superseded"):
+            raise ValueError(f"Node {node_id} is superseded")
+        disallowed_statuses = {"locked", "blocked"}
+        if not allow_running:
+            disallowed_statuses.add("running")
+        if node.get("status") in disallowed_statuses:
+            raise ValueError(f"Node {node_id} cannot be closed in status {node.get('status')}")
+        active_children = self._active_child_nodes(snapshot, node_id)
+        if active_children:
+            raise ValueError(f"Node {node_id} has active children and cannot be closed")
+        assert_node_transition(str(node.get("status")), "closed")
+
+        updated = copy.deepcopy(snapshot)
+        updated_node = self._find_node(updated, node_id)
+        updated_node["status"] = "closed"
+        updated["tree_state"]["current_node_id"] = node_id
+        updated["tree_state"]["current_gate_id"] = None
+        node_summary = self._register_node_summary(updated, node_id)
+        event_blueprints: list[dict[str, Any]] = [
+            {
+                "type": "NODE_CLOSED",
+                "node_id": node_id,
+                "payload": node_summary,
+            },
+            {
+                "type": "NODE_SUMMARY_PROPAGATED",
+                "node_id": node_id,
+                "payload": {
+                    "summary_id": node_summary["summary_id"],
+                    "parent_id": node_summary.get("parent_id"),
+                },
+            },
+        ]
+        self._unlock_next_sibling(updated, node_id, event_blueprints)
+        self._auto_close_cascade(updated, updated_node.get("parent_id"), event_blueprints)
+        next_node_id: str | None = None
+        if advance_current_to_next:
+            unlocked_node_id = self._find_last_unlocked_node_id(event_blueprints)
+            if unlocked_node_id is not None:
+                next_node_id = self._find_first_actionable_descendant(updated, unlocked_node_id)
+            if next_node_id is not None:
+                updated["tree_state"]["current_node_id"] = next_node_id
+        self._normalize_or_rebuild_node_naming(updated)
+        self._recompute_sibling_contract_snapshots(updated)
+
+        committed_snapshot, events = self.storage.commit_snapshot_with_events(
+            project_id,
+            updated,
+            event_blueprints,
+            use_atomic_tx=True,
+        )
+        version_record, version_events, refreshed_snapshot = self._record_version(
+            project_id=project_id,
+            snapshot=committed_snapshot,
+            trigger="close_node",
+            trigger_node_id=node_id,
+        )
+        return {
+            "node_summary": node_summary,
+            "next_node_id": next_node_id,
+            "version_id": version_record.get("version_id"),
+            "snapshot": refreshed_snapshot,
+            "events": events + version_events,
+        }
 
     def _reconcile_enable_chain(
         self,
@@ -2155,61 +2484,7 @@ class Orchestrator:
         return changes
 
     def close_node(self, project_id: str, node_id: str) -> dict[str, Any]:
-        snapshot = self.storage.load_snapshot(project_id)
-        node = self._find_node(snapshot, node_id)
-        if node.get("is_superseded"):
-            raise ValueError(f"Node {node_id} is superseded")
-        if node.get("status") in {"locked", "running", "blocked"}:
-            raise ValueError(f"Node {node_id} cannot be closed in status {node.get('status')}")
-        active_children = self._active_child_nodes(snapshot, node_id)
-        if active_children:
-            raise ValueError(f"Node {node_id} has active children and cannot be closed")
-        assert_node_transition(str(node.get("status")), "closed")
-
-        updated = copy.deepcopy(snapshot)
-        updated_node = self._find_node(updated, node_id)
-        updated_node["status"] = "closed"
-        updated["tree_state"]["current_node_id"] = node_id
-        updated["tree_state"]["current_gate_id"] = None
-        node_summary = self._register_node_summary(updated, node_id)
-        event_blueprints: list[dict[str, Any]] = [
-            {
-                "type": "NODE_CLOSED",
-                "node_id": node_id,
-                "payload": node_summary,
-            },
-            {
-                "type": "NODE_SUMMARY_PROPAGATED",
-                "node_id": node_id,
-                "payload": {
-                    "summary_id": node_summary["summary_id"],
-                    "parent_id": node_summary.get("parent_id"),
-                },
-            },
-        ]
-        self._unlock_next_sibling(updated, node_id, event_blueprints)
-        self._auto_close_cascade(updated, updated_node.get("parent_id"), event_blueprints)
-        self._normalize_or_rebuild_node_naming(updated)
-        self._recompute_sibling_contract_snapshots(updated)
-
-        committed_snapshot, events = self.storage.commit_snapshot_with_events(
-            project_id,
-            updated,
-            event_blueprints,
-            use_atomic_tx=True,
-        )
-        version_record, version_events, refreshed_snapshot = self._record_version(
-            project_id=project_id,
-            snapshot=committed_snapshot,
-            trigger="close_node",
-            trigger_node_id=node_id,
-        )
-        return {
-            "node_summary": node_summary,
-            "version_id": version_record.get("version_id"),
-            "snapshot": refreshed_snapshot,
-            "events": events + version_events,
-        }
+        return self._close_node_internal(project_id, node_id)
 
     def reset_project(self, project_id: str) -> dict[str, Any]:
         snapshot = self.storage.load_snapshot(project_id)
@@ -2223,7 +2498,15 @@ class Orchestrator:
         if not isinstance(root_context, dict):
             root_context = {}
         why = str(project.get("why", ""))
-        workspace_root = str(project.get("workspace_root", ""))
+        workspace_root = self.storage.project_workspace_root(
+            project_id,
+            snapshot=snapshot,
+            ensure_exists=True,
+        )
+        workspace_base_root = self.storage.project_workspace_base_root(
+            project_id,
+            snapshot=snapshot,
+        )
 
         root_node = {
             "id": "NODE_ROOT",
@@ -2269,6 +2552,10 @@ class Orchestrator:
             "pending_plan_reconfirmations": [],
             "deferred_replan_nodes": [],
         }
+        if isinstance(updated.get("project"), dict):
+            updated["project"]["workspace_root"] = workspace_root
+            if workspace_base_root:
+                updated["project"]["workspace_base_root"] = workspace_base_root
         updated["tree_state"] = {
             "node_registry": [root_node],
             "current_node_id": "NODE_ROOT",
